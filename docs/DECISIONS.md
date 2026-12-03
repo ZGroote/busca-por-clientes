@@ -153,3 +153,4 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - **Padrão-ouro independente**: rotulado por humano sem ver o resultado automático (cego), sobre a mesma amostra; inclui "não tem site".
 - Métricas: precisão, **recall**, cobertura, abstenção, falsos positivos e taxa de informação inventada, **por segmento**; CEV do piloto como baseline.
 - Common Crawl só como sinal histórico de existência, nunca prova de associação vigente.
+- **Tamanho do padrão-ouro (decisão do operador, 2026-12-03):** 100 estabelecimentos, sorteio estratificado dentro da amostra do piloto, rotulados às cegas pelo operador ou por pessoa de confiança (cerca de 4 h, divisível em sessões). O Maestro prepara a planilha ou página com dados públicos (nome fantasia, bairro, segmento), links de busca prontos e campos site / Instagram / Google Business / não encontrado, sem mostrar nenhum resultado automático. Feito quando o piloto estiver pronto.

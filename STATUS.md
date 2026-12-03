@@ -36,6 +36,7 @@ Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
 Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
 
 ## Pendências com o operador
+- **Padrão-ouro do piloto:** rotular 100 estabelecimentos às cegas quando o piloto estiver pronto (ADR-011). O Maestro prepara a planilha.
 - Backup remoto: Google Drive para Desktop instalado pelo operador (G:). Falta: operador guardar a senha do crypt fora do PC quando F0-01b gerar.
 - LGPD: padrão definido na ADR-008 (sem sócios/e-mail/telefone); operador pode revisar.
 
