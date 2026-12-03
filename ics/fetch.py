@@ -5,23 +5,25 @@ As reservas são transacionais, sem depender do PostgreSQL nem bloquear durante 
 O intervalo mínimo é medido entre reservas, antes do envio ao servidor.
 """
 
+import argparse
+import getpass
 import math
 import re
 import sqlite3
-import tempfile
 import tomllib
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import Message
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
 from http.client import HTTPException
+from itertools import chain
 from pathlib import Path
 from random import uniform
 from time import sleep, time
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
@@ -31,6 +33,10 @@ class FetchError(RuntimeError):
 
 class SourceSuspended(FetchError):
     pass
+
+
+class FetchRestartRequired(FetchError):
+    """Descarte os bytes recebidos e recomece do zero."""
 
 
 class FetchDeferred(FetchError):
@@ -49,6 +55,17 @@ class Response:
     sha256: str
     fetched_at: datetime
     from_cache: bool = False
+
+
+class StreamResponse:
+    """Iterável de bytes. O modo é direct, resumed ou restart_required."""
+
+    sha256 = None
+    size = None
+    mode = "direct"
+
+    def __iter__(self):
+        return self._blocks
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -94,21 +111,54 @@ def _retry_after(value):
         return 0
 
 
-def _stub_evidence(digest, body):
-    # shortcut: evidência local temporária, substituir pelo Storage Manager na F1-02
-    directory = Path(tempfile.gettempdir()) / "ics-fetch-evidence"
-    directory.mkdir(exist_ok=True)
-    target = directory / digest
-    if not target.exists():
-        with tempfile.NamedTemporaryFile(dir=directory, delete=False) as file:
-            temporary = Path(file.name)
-            try:
-                file.write(body)
-                file.close()
-                temporary.replace(target)
-            finally:
-                file.close()
-                temporary.unlink(missing_ok=True)
+def _check_host(url, config):
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None:
+            if parsed.hostname in config["allowed_hosts"]:
+                return
+    except ValueError:
+        pass
+    raise FetchError("URL HTTP(S) sem credenciais e com host permitido obrigatória")
+
+
+def _validator(headers):
+    tags = headers.get_all("ETag", [])
+    if len(tags) == 1 and re.fullmatch(r'"[\x21\x23-\x7e\x80-\xff]*"', tags[0]):
+        return "ETag", tags[0]
+    dates = headers.get_all("Last-Modified", [])
+    if len(dates) == 1:
+        try:
+            if parsedate_to_datetime(dates[0]).tzinfo is not None:
+                return "Last-Modified", dates[0]
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return None
+
+
+def _stream_size(reply, offset):
+    headers = reply.headers
+    lengths = headers.get_all("Content-Length", [])
+    transfer = headers.get_all("Transfer-Encoding", [])
+    encoding = headers.get_all("Content-Encoding", [])
+    if encoding and [value.lower().strip() for value in encoding] != ["identity"]:
+        raise FetchError("Codificação incompatível com streaming em bytes")
+    if lengths and (len(lengths) != 1 or not re.fullmatch(r"[0-9]{1,19}", lengths[0])):
+        raise FetchError("Content-Length inválido")
+    if transfer and (lengths or [value.lower().strip() for value in transfer] != ["chunked"]):
+        raise FetchError("Transfer-Encoding incompatível com streaming")
+    length = int(lengths[0]) if lengths else None
+    ranges = headers.get_all("Content-Range", [])
+    if reply.code == 200 and not ranges and length is not None:
+        return length
+    if reply.code == 206 and len(ranges) == 1:
+        match = re.fullmatch(r"bytes ([0-9]{1,19})-([0-9]{1,19})/([0-9]{1,19})", ranges[0])
+        if match:
+            start, end, total = map(int, match.groups())
+            if (start == offset <= end == total - 1
+                    and (length is None or length == total - offset)):
+                return total
+    raise FetchError("Resposta sem tamanho verificável ou Content-Range incompatível")
 
 
 class Fetcher:
@@ -118,11 +168,12 @@ class Fetcher:
         self,
         config_path=DEFAULT_CONFIG,
         state_path=Path(r"C:\ics\state\fetch.sqlite3"),
-        store_evidence=_stub_evidence,
+        store_evidence=None,
     ):
         self.config_path = Path(config_path)
         self.state_path = Path(state_path)
         self.store_evidence = store_evidence
+        self._storage = None
         self.opener = build_opener(ProxyHandler({}), _NoRedirect())
 
     def _source(self, source_id):
@@ -153,6 +204,16 @@ class Fetcher:
         agent = source.get("user_agent")
         if not isinstance(agent, str) or not agent.strip() or not all(32 <= ord(c) <= 126 for c in agent):
             raise FetchError(f"Valor inválido para {source_id}.user_agent")
+        hosts = source.get("allowed_hosts")
+        if not isinstance(hosts, list) or not hosts or any(
+            not isinstance(host, str)
+            or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", host)
+            for host in hosts
+        ):
+            raise FetchError(f"Valor inválido para {source_id}.allowed_hosts")
+        source["allowed_hosts"] = {host.lower() for host in hosts}
+        if type(source.get("reproducible", False)) is not bool:
+            raise FetchError(f"Valor inválido para {source_id}.reproducible")
         return source
 
     @contextmanager
@@ -221,70 +282,181 @@ class Fetcher:
             ).fetchone()
         return reason, retry_at
 
-    def _read(self, source_id, reply):
-        if reply.length is not None and reply.length > _MAX_BODY_BYTES:
-            raise FetchError("Resposta acima de 1 GB. Esta fonte exige processamento em streaming.")
-        body = bytearray()
+    def _body_blocks(self, source_id, reply, *, inspect_prefix=False):
+        size = 0
         try:
+            if inspect_prefix and (prefix := reply.read(65536)):
+                size = len(prefix)
+                yield prefix
             while chunk := reply.read1(65536):
-                body.extend(chunk)
-                if len(body) > _MAX_BODY_BYTES:
-                    raise FetchError("Resposta acima de 1 GB. Esta fonte exige processamento em streaming.")
+                size += len(chunk)
+                yield chunk
             if reply.length:
                 raise HTTPException("Corpo HTTP incompleto")
         finally:
             with self._state() as db:
-                db.execute("UPDATE sources SET bytes = bytes + ? WHERE id = ?", (len(body), source_id))
-        return bytes(body)
+                db.execute("UPDATE sources SET bytes = bytes + ? WHERE id = ?", (size, source_id))
 
-    def fetch(self, source_id, url, *, method="GET"):
-        """Inclui respostas HTTP finais de erro. Falhas de transporte lançam FetchError."""
-        config = self._source(source_id)
-        parsed = urlsplit(url)
-        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username is not None:
-            raise FetchError("URL HTTP(S) sem credenciais obrigatória")
-        method = method.upper()
-        request = Request(url, method=method, headers={"User-Agent": config["user_agent"]})
+    def _read(self, reply, blocks):
+        body = bytearray()
+        if reply.length is None or reply.length <= _MAX_BODY_BYTES:
+            for chunk in blocks:
+                body.extend(chunk)
+                if len(body) > _MAX_BODY_BYTES:
+                    break
+            else:
+                return bytes(body)
+        raise FetchError("Resposta acima de 1 GB. Esta fonte exige processamento em streaming.")
+
+    def _save(self, source_id, config, body, fetched_at):
+        digest = sha256(body).hexdigest()
+        try:
+            if self.store_evidence is not None:
+                self.store_evidence(digest, body)
+            else:
+                if self._storage is None:
+                    from .storage import StorageManager
+
+                    self._storage = StorageManager()
+                self._storage.put(body, group=f"evidencia/{source_id}/{fetched_at:%Y-%m}",
+                                  reproducible=config.get("reproducible", False))
+        except Exception as error:
+            raise FetchError(f"Falha ao guardar evidência de {source_id}") from error
+        return digest
+
+    def _attempts(self, source_id, config, method):
         retries = config["max_retries"] if method in ("GET", "HEAD", "OPTIONS") else 0
         earliest = 0
-
         for attempt in range(retries + 1):
             self._reserve(source_id, config, earliest)
-            reason = None
-            try:
+            yield attempt == retries
+            earliest = time() + 2.0 ** min(attempt, 8) + uniform(0, 0.25)
+
+    @contextmanager
+    def _response(self, source_id, config, request, attempts, *, stream=False):
+        for last in attempts:
+            with ExitStack() as stack:
+                reason = None
                 try:
-                    reply = self.opener.open(request, timeout=config["timeout_s"])
-                except HTTPError as error:
-                    reply = error
-                with reply:
+                    try:
+                        reply = self.opener.open(request, timeout=config["timeout_s"])
+                    except HTTPError as error:
+                        reply = error
+                    stack.enter_context(reply)
                     status = reply.code
                     headers = reply.headers
                     retry_after = _retry_after(headers.get("Retry-After")) if status >= 300 else 0
                     reason, retry_at = self._record_status(source_id, status, retry_after)
-                    body = self._read(source_id, reply)
-            except (OSError, HTTPException, FetchError) as error:
-                if reason:
-                    raise SourceSuspended(f"{source_id}: {reason}") from error
-                if isinstance(error, FetchError):
-                    raise
-                if attempt == retries:
-                    raise FetchError(f"Falha de transporte para {source_id}") from error
-            else:
-                if headers.get_content_type() in ("text/html", "application/xhtml+xml") and _is_challenge(status, body):
+                    if 300 <= status < 400:
+                        for location in headers.get_all("Location", []):
+                            _check_host(urljoin(request.full_url, location), config)
+                    html = headers.get_content_type() in ("text/html", "application/xhtml+xml")
+                    blocks = stack.enter_context(closing(
+                        self._body_blocks(source_id, reply, inspect_prefix=stream and html)
+                    ))
+                    if stream:
+                        body = next(blocks, b"") if html else b""
+                    else:
+                        body = self._read(reply, blocks)
+                except (OSError, HTTPException, FetchError) as error:
+                    if reason:
+                        raise SourceSuspended(f"{source_id}: {reason}") from error
+                    if isinstance(error, FetchError):
+                        raise
+                    if last:
+                        raise FetchError(f"Falha de transporte para {source_id}") from error
+                    continue
+                if html and _is_challenge(200 if stream and status == 206 else status, body):
                     reason = "Possível CAPTCHA"
                     with self._state() as db:
                         db.execute("UPDATE sources SET suspended = ? WHERE id = ?", (reason, source_id))
-                digest = sha256(body).hexdigest()
-                response = Response(status, headers, body, digest, datetime.now(UTC))
-                self.store_evidence(digest, body)
+                fetched_at = datetime.now(UTC)
+                if not stream:
+                    digest = self._save(source_id, config, body, fetched_at)
                 if reason:
                     raise SourceSuspended(f"{source_id}: {reason}")
                 if retry_at - time() > config["max_wait_s"]:
                     raise FetchDeferred(source_id, retry_at)
-                if status not in _BLOCKED | _TRANSIENT or attempt == retries:
-                    return response
+                if status not in _BLOCKED | _TRANSIENT or last:
+                    yield reply, body, blocks, fetched_at, last, None if stream else digest
+                    return
 
-            earliest = time() + 2.0 ** min(attempt, 8) + uniform(0, 0.25)
+    def fetch(self, source_id, url, *, method="GET"):
+        """Inclui respostas HTTP finais de erro. Falhas de transporte lançam FetchError."""
+        config = self._source(source_id)
+        _check_host(url, config)
+        method = method.upper()
+        request = Request(url, method=method, headers={"User-Agent": config["user_agent"]})
+        attempts = self._attempts(source_id, config, method)
+        with self._response(source_id, config, request, attempts) as (reply, body, _, at, _, digest):
+            return Response(reply.code, reply.headers, body, digest, at)
+
+    @contextmanager
+    def fetch_stream(self, source_id, url):
+        """Entrega blocos e publica sha256 e tamanho após esgotar o iterável."""
+        config = self._source(source_id)
+        _check_host(url, config)
+        response = StreamResponse()
+        with closing(self._stream(source_id, config, url, response)) as response._blocks:
+            yield response
+
+    def _stream(self, source_id, config, url, response):
+        attempts = self._attempts(source_id, config, "GET")
+        headers = {"User-Agent": config["user_agent"], "Accept-Encoding": "identity"}
+        offset = 0
+        total = validator = None
+        digest = sha256()
+        while True:
+            request = Request(url, headers=headers)
+            try:
+                with self._response(source_id, config, request, attempts, stream=True) as opened:
+                    reply, first, blocks, at, last, _ = opened
+                    if reply.code not in (200, 206):
+                        raise FetchError(f"Status HTTP inesperado no streaming: {reply.code}")
+                    size = _stream_size(reply, offset)
+                    if offset:
+                        key, value = validator
+                        if (reply.code != 206 or reply.headers.get_all(key) != [value]
+                                or total != size):
+                            raise FetchError("Servidor não confirmou a retomada do mesmo arquivo")
+                        response.mode = "resumed"
+                    else:
+                        validator = _validator(reply.headers)
+                    total = size
+                    response.status, response.headers = reply.code, reply.headers
+                    try:
+                        for chunk in chain((first,) if first else (), blocks):
+                            if offset + len(chunk) > total:
+                                raise FetchError("Corpo HTTP excede o tamanho anunciado")
+                            digest.update(chunk)
+                            offset += len(chunk)
+                            yield chunk
+                        if offset != total:
+                            raise HTTPException("Corpo HTTP incompleto")
+                    except (OSError, HTTPException) as error:
+                        if last or (offset and not validator):
+                            raise FetchError("Corpo HTTP incompleto") from error
+                        if offset:
+                            headers.update({"Range": f"bytes={offset}-", "If-Range": validator[1]})
+                        continue
+            except (SourceSuspended, FetchDeferred):
+                if offset:
+                    response.mode = "restart_required"
+                raise
+            except FetchError as error:
+                if offset:
+                    response.mode = "restart_required"
+                    raise FetchRestartRequired(f"{source_id}: descarte os bytes e recomece do zero") from error
+                raise
+            with self._state() as db:
+                db.execute("""CREATE TABLE IF NOT EXISTS stream_evidence (
+                    source_id TEXT NOT NULL, url TEXT NOT NULL, sha256 TEXT NOT NULL,
+                    size INTEGER NOT NULL, fetched_at TEXT NOT NULL
+                )""")
+                db.execute("INSERT INTO stream_evidence VALUES (?, ?, ?, ?, ?)",
+                           (source_id, url, digest.hexdigest(), offset, at.isoformat()))
+            response.sha256, response.size = digest.hexdigest(), offset
+            return
 
     def stats(self):
         """Contadores persistentes de tentativas e bytes de corpo por fonte."""
@@ -301,6 +473,25 @@ class Fetcher:
                 )
             }
 
+    def reactivate(self, source_id, motivo):
+        """Reativação manual por decisão humana, com trilha de auditoria."""
+        motivo = motivo.strip()
+        if not motivo:
+            raise FetchError("Informe um motivo para reativar a fonte")
+        with self._state() as db:
+            previous = db.execute(
+                "SELECT suspended FROM sources WHERE id = ?", (source_id,)
+            ).fetchone()
+            if not previous or not previous[0]:
+                raise FetchError(f"Fonte não suspensa: {source_id}")
+            db.execute("""CREATE TABLE IF NOT EXISTS reactivations (
+                source_id TEXT NOT NULL, actor TEXT NOT NULL, reactivated_at TEXT NOT NULL,
+                reason TEXT NOT NULL, previous_reason TEXT NOT NULL
+            )""")
+            db.execute("INSERT INTO reactivations VALUES (?, ?, ?, ?, ?)",
+                       (source_id, getpass.getuser(), datetime.now(UTC).isoformat(), motivo, previous[0]))
+            db.execute("UPDATE sources SET suspended = NULL, blocked = 0 WHERE id = ?", (source_id,))
+
 
 _default = Fetcher()
 
@@ -309,5 +500,26 @@ def fetch(source_id, url, *, method="GET"):
     return _default.fetch(source_id, url, method=method)
 
 
+def fetch_stream(source_id, url):
+    return _default.fetch_stream(source_id, url)
+
+
 def stats():
     return _default.stats()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    reactivate = commands.add_parser("reactivate", help="Reativação por decisão humana")
+    reactivate.add_argument("fonte")
+    reactivate.add_argument("--motivo", required=True)
+    args = parser.parse_args(argv)
+    try:
+        _default.reactivate(args.fonte, args.motivo)
+    except FetchError as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    main()

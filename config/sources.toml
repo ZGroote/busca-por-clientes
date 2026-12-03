@@ -5,6 +5,7 @@
 # https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm
 [sources.receita_cnpj]
 enabled = false
+allowed_hosts = ["arquivos.receitafederal.gov.br"]
 rpm = 1
 rph = 4
 rpd = 24
@@ -18,6 +19,7 @@ user_agent = "ICS/0.0.1"
 # https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/
 [sources.ibge_cnefe]
 enabled = false
+allowed_hosts = ["ftp.ibge.gov.br"]
 rpm = 1
 rph = 6
 rpd = 24
@@ -31,6 +33,7 @@ user_agent = "ICS/0.0.1"
 # https://servicodados.ibge.gov.br/api/docs
 [sources.ibge_api]
 enabled = false
+allowed_hosts = ["servicodados.ibge.gov.br"]
 rpm = 6
 rph = 60
 rpd = 240
@@ -44,6 +47,7 @@ user_agent = "ICS/0.0.1"
 # https://opendatacommons.org/licenses/odbl/
 [sources.geofabrik]
 enabled = false
+allowed_hosts = ["download.geofabrik.de"]
 rpm = 1
 rph = 2
 rpd = 4
@@ -57,6 +61,7 @@ user_agent = "ICS/0.0.1"
 # https://commoncrawl.org/terms-of-use
 [sources.common_crawl]
 enabled = false
+allowed_hosts = ["commoncrawl.org"]
 rpm = 2
 rph = 20
 rpd = 60

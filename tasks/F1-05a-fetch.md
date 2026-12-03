@@ -1,0 +1,14 @@
+# F1-05a — fetch: streaming, evidência, hosts, reativação (Bucha Codex T1)
+Base: `tasks/F1-05-integracao-fetch-storage.md` itens 1–4; ADR-005, ADR-006, ADR-008.
+Escreva só: `ics/fetch.py`, `tests/test_fetch.py`, `config/sources.toml`. Não edite `ics/storage.py` (outro agente). Stdlib. Sem rede externa, sem commit. Não escreva em `C:\ics\` nos testes.
+
+## Decisões já tomadas (siga; discordou, reporte)
+1. **`fetch_stream(source_id, url)`**: context manager; entrega blocos sem acumular em memória; mesmos limites, retry, `Retry-After`, `FetchDeferred` e suspensão de `fetch` (reuse o código, não duplique). `sha256` e `size` só ficam disponíveis após consumo completo e conferido contra `Content-Length`/`Content-Range`; corpo truncado = erro, nunca sucesso. Status diferente de 200/206 = erro. Envie `Accept-Encoding: identity`. Procure desafio/CAPTCHA no primeiro bloco quando for HTML.
+2. **Retomada**: queda no meio → nova requisição (contada no limitador) com `Range` + `If-Range` (ETag forte ou Last-Modified). Só continue se vier 206 com `Content-Range` começando no byte exato e mesmo validador. Qualquer outro caso (sem suporte, sem validador, arquivo mudou) → exceção tipada pedindo ao consumidor recomeçar do zero; **nunca** emendar nem reenviar bytes já entregues. Registre no objeto qual modo ocorreu.
+3. **Evidência de `fetch`**: padrão passa a ser `StorageManager.put(body, group=f"evidencia/{fonte}/{AAAA-MM}", reproducible=<config da fonte, padrão false>)`. Construa o `StorageManager` só no primeiro uso (importar o módulo não cria diretório). Falha ao guardar = erro. Remova o stub em `%TEMP%`. A injeção para teste continua.
+4. **Evidência de `fetch_stream`**: não guardar o corpo. Registrar em tabela append-only do SQLite de estado: fonte, URL, sha256, tamanho, data. Só em leitura completa.
+5. **`allowed_hosts`**: lista obrigatória e não vazia por fonte; host exato, sem curinga; conferida antes de reservar/requisitar. Redirect continua não sendo seguido; `Location` para host fora da lista = erro. Preencha no `sources.toml` com hosts que aparecem em `docs/research/fontes.md` (não invente). Fontes continuam `enabled = false`.
+6. **Reativação**: `python -m ics.fetch reactivate <fonte> --motivo "..."`. Só fonte suspensa; motivo não vazio; grava em tabela append-only quem (`getpass.getuser()`), quando, motivo e a razão da suspensão anterior. Zera o contador de bloqueio; **não** zera janelas de limite nem `ready_at`. Nada no código chama isso sozinho; docstring: decisão humana.
+
+## Entrega
+Testes com servidor local para cada item (inclui: queda com e sem suporte a Range, truncado, host proibido sem requisição, redirect proibido, reativação). `uv run pytest -q` completo. Rode `tests/test_fetch.py` 20 vezes. Responda ao "Gerente Claude" com resumo, saída do pytest, tempo e tokens (ou "indisponivel").

@@ -10,7 +10,7 @@ from time import sleep
 
 import pytest
 
-from ics.fetch import FetchDeferred, Fetcher, FetchError, SourceSuspended
+from ics.fetch import FetchDeferred, Fetcher, FetchError, FetchRestartRequired, SourceSuspended
 
 
 @pytest.fixture
@@ -22,6 +22,8 @@ def server():
         def do_GET(self):
             requests.append(self.headers["User-Agent"])
             status, headers, body, delay = replies.pop(0)
+            if callable(headers):
+                headers = headers(self.headers)
             sleep(delay)
             self.send_response(status)
             for name, value in headers.items():
@@ -50,6 +52,7 @@ def client(tmp_path):
         '[sources.test]\nrpm = 60\nrph = 600\nrpd = 6000\n'
         'min_interval_s = 0.12\ntimeout_s = 0.2\nmax_retries = 1\n'
         'user_agent = "ics-test"\nenabled = true\n'
+        'allowed_hosts = ["127.0.0.1"]\n'
         '[sources.disabled]\nenabled = false\n',
         encoding="utf-8",
     )
@@ -234,3 +237,186 @@ def test_default_config_works_outside_repo(tmp_path, monkeypatch):
         sources = tomllib.load(config)["sources"]
     assert set(sources) == {"receita_cnpj", "ibge_cnefe", "ibge_api", "geofabrik", "common_crawl"}
     assert all(source["enabled"] is False for source in sources.values())
+    assert all(source["allowed_hosts"] for source in sources.values())
+
+
+def test_forbidden_host_and_redirect(server, client):
+    url, replies, requests = server
+    fetcher, _ = client
+    with pytest.raises(FetchError, match="host permitido"):
+        fetcher.fetch("test", url.replace("127.0.0.1", "localhost"))
+    assert requests == []
+    assert not fetcher.state_path.exists()
+    replies.append((302, {"Location": "//localhost/"}, b"", 0))
+    with pytest.raises(FetchError, match="host permitido"):
+        fetcher.fetch("test", url)
+    assert len(requests) == 1
+
+
+@pytest.mark.parametrize("hosts", ["[]", '["*.example.org"]', '["127.0.0.1:80"]'])
+def test_invalid_host_config(server, client, hosts):
+    url, _, requests = server
+    fetcher, _ = client
+    path = fetcher.config_path
+    path.write_text(path.read_text().replace('["127.0.0.1"]', hosts))
+    with pytest.raises(FetchError, match="allowed_hosts"):
+        fetcher.fetch("test", url)
+    assert requests == []
+
+
+def test_default_storage_is_lazy_and_uses_source_metadata(server, client, clock, monkeypatch):
+    url, replies, _ = server
+    fetcher, _ = client
+    calls = []
+    path = fetcher.config_path
+    path.write_text(path.read_text().replace("enabled = true", "enabled = true\nreproducible = true"))
+
+    class Storage:
+        def __init__(self):
+            calls.append("init")
+
+        def put(self, body, **metadata):
+            calls.append((body, metadata))
+            if body == b"fail":
+                raise OSError("disk")
+
+    monkeypatch.setattr(import_module("ics.storage"), "StorageManager", Storage)
+    default = Fetcher(path, fetcher.state_path)
+    assert calls == []
+    replies.extend([(200, {}, b"ok", 0), (200, {}, b"fail", 0)])
+    result = default.fetch("test", url)
+    assert calls == ["init", (b"ok", {
+        "group": f"evidencia/test/{result.fetched_at:%Y-%m}", "reproducible": True,
+    })]
+    with pytest.raises(FetchError, match="guardar evidência"):
+        default.fetch("test", url)
+    assert calls.count("init") == 1
+
+
+def stream_evidence(fetcher):
+    with closing(connect(fetcher.state_path)) as db:
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'stream_evidence'").fetchone()
+        return db.execute("SELECT source_id, url, sha256, size FROM stream_evidence").fetchall() if exists else []
+
+
+def test_stream_only_publishes_evidence_after_consumption(server, client, clock):
+    url, replies, _ = server
+    fetcher, evidence = client
+
+    def headers(request):
+        assert request["Accept-Encoding"] == "identity"
+        return {"Content-Length": "70000"}
+
+    body = b"a" * 70000
+    replies.extend([(200, headers, body, 0)] * 2)
+    with fetcher.fetch_stream("test", url) as stream:
+        first = next(iter(stream))
+        assert 0 < len(first) <= 65536
+        assert stream.sha256 is stream.size is None
+    assert stream_evidence(fetcher) == []
+    with fetcher.fetch_stream("test", url) as stream:
+        assert b"".join(stream) == body
+        assert stream.sha256 == sha256(body).hexdigest()
+        assert stream.size == len(body)
+        assert stream.mode == "direct"
+    assert stream_evidence(fetcher) == [("test", url, stream.sha256, len(body))]
+    assert not evidence
+    assert fetcher.stats()["test"]["bytes"] == len(first) + len(body)
+
+
+@pytest.mark.parametrize(("key", "tag"), [
+    ("ETag", '"v1"'), ("Last-Modified", "Wed, 02 Dec 2026 00:00:00 GMT"),
+])
+def test_stream_resumes_exact_range(server, client, clock, key, tag):
+    url, replies, requests = server
+    fetcher, _ = client
+
+    def remaining(headers):
+        assert headers["Range"] == "bytes=3-"
+        assert headers["If-Range"] == tag
+        return {"Content-Range": "bytes 3-5/6", "Content-Length": "3", key: tag}
+
+    replies.extend([(200, {"Content-Length": "6", key: tag}, b"abc", 0),
+                    (206, remaining, b"def", 0)])
+    with fetcher.fetch_stream("test", url) as stream:
+        assert b"".join(stream) == b"abcdef"
+        assert stream.mode == "resumed"
+        assert stream.sha256 == sha256(b"abcdef").hexdigest()
+    assert len(requests) == fetcher.stats()["test"]["requests"] == 2
+    assert stream_evidence(fetcher) == [("test", url, stream.sha256, 6)]
+
+
+@pytest.mark.parametrize(("initial_tag", "status", "range_value", "tag"), [
+    ('"v1"', 200, None, '"v1"'),
+    ('"v1"', 206, "bytes 3-5/6", '"changed"'),
+    ('"v1"', 206, "bytes 2-4/6", '"v1"'),
+    ('W/"v1"', None, None, None),
+])
+def test_stream_requires_restart_when_resume_cannot_be_verified(
+    server, client, clock, initial_tag, status, range_value, tag,
+):
+    url, replies, requests = server
+    fetcher, _ = client
+    replies.append((200, {"Content-Length": "6", "ETag": initial_tag}, b"abc", 0))
+    if status:
+        headers = {"Content-Length": "3", "ETag": tag}
+        if range_value:
+            headers["Content-Range"] = range_value
+        replies.append((status, headers, b"def", 0))
+    chunks = []
+    with fetcher.fetch_stream("test", url) as stream:
+        with pytest.raises(FetchRestartRequired):
+            chunks.extend(stream)
+        assert stream.sha256 is stream.size is None
+        assert stream.mode == "restart_required"
+    assert b"".join(chunks) == b"abc"
+    assert len(requests) == (2 if status else 1)
+    assert stream_evidence(fetcher) == []
+
+
+@pytest.mark.parametrize(("status", "headers", "body", "error"), [
+    (200, {"Content-Type": "text/html", "Content-Length": "20"}, b"Verify you are human", SourceSuspended),
+    (429, {"Retry-After": "3600"}, b"", FetchDeferred),
+    (404, {"Content-Length": "0"}, b"", FetchError),
+    (200, {}, b"sem tamanho anunciado", FetchError),
+    (200, {"Content-Length": "6"}, b"", FetchError),
+])
+def test_stream_errors_do_not_create_evidence(server, client, clock, status, headers, body, error):
+    url, replies, _ = server
+    fetcher, _ = client
+    replies.extend([(status, headers, body, 0)] * 2)
+    with fetcher.fetch_stream("test", url) as stream:
+        with pytest.raises(error):
+            list(stream)
+        assert stream.sha256 is stream.size is None
+    assert stream_evidence(fetcher) == []
+
+
+def test_reactivate_cli_audits_and_preserves_wait(server, client, clock, monkeypatch):
+    url, replies, requests = server
+    fetcher, _ = client
+    replies.extend([(403, {}, b"", 0), (429, {"Retry-After": "3600"}, b"", 0)])
+    with pytest.raises(SourceSuspended):
+        fetcher.fetch("test", url)
+    before = reservations(fetcher)
+    prior = fetcher.stats()["test"]["reason"]
+    module = import_module("ics.fetch")
+    monkeypatch.setattr(module, "_default", fetcher)
+    monkeypatch.setattr(module.getpass, "getuser", lambda: "operador")
+    with pytest.raises(FetchError, match="motivo"):
+        fetcher.reactivate("test", " ")
+    module.main(["reactivate", "test", "--motivo", "revisado"])
+    assert fetcher.stats()["test"]["status"] == "active"
+    with pytest.raises(FetchError, match="não suspensa"):
+        fetcher.reactivate("test", "novamente")
+    with pytest.raises(FetchDeferred):
+        fetcher.fetch("test", url)
+    with closing(connect(fetcher.state_path)) as db:
+        actor, at, reason, previous = db.execute(
+            "SELECT actor, reactivated_at, reason, previous_reason FROM reactivations WHERE source_id='test'"
+        ).fetchone()
+        assert (actor, reason, previous) == ("operador", "revisado", prior)
+        assert datetime.fromisoformat(at).tzinfo == UTC
+        assert db.execute("SELECT blocked FROM sources WHERE id='test'").fetchone() == (0,)
+    assert reservations(fetcher) == before
+    assert len(requests) == 2
