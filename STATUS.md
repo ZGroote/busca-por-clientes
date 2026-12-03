@@ -5,8 +5,8 @@
 ## Tarefas
 | ID | Tarefa | Dono | Estado | Entregável |
 |---|---|---|---|---|
-| F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | em execução | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
-| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, evidências, migrações) | Gerente Codex | aguardando F0-01 | idem + `db/migrations/` |
+| F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | **feito** (verificado pelo Maestro: PostGIS 3.6.2, isolamento, 127.0.0.1, tarefas agendadas) | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
+| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, migrações, rclone, RECOVERY) | Gerente Codex | em execução | idem + `db/migrations/` |
 | F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em correção (F0-07b) | `docs/research/cnpj-receita.md` |
 | F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em correção (F0-07b) | `docs/research/fontes.md` |
 | F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
