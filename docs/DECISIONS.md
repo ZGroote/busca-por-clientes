@@ -73,6 +73,7 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
   - adaptador `antigravity` **desabilitado** no OPS (`config/providers.toml`); reabilitar só com isolamento real (usuário Windows sem acesso a `C:\ics\secrets` e aos dados — exige ação do operador).
   - **Regra de arquitetura:** IA que lê conteúdo externo roda **sem ferramentas** (texto entra, JSON sai) — busca, leitura de disco e rede são sempre do código determinístico (`fetch.py`). Candidato: modelo local sem ferramentas.
   - O mesmo risco vale para agentes de desenvolvimento que navegam na web (buchas Antigravity, Claude, Codex) — risco aceito na fase de desenvolvimento pelo ADR-002; mitigação: segredos de valor baixo (Postgres só em 127.0.0.1) e o `rclone.conf` com escopo `drive.file`.
+- **Emenda 2 (2026-12-03):** o operador conectou um portal do chatgpt.com (navegador) como conselheiro. Os termos da OpenAI proíbem extração automática/programática de saídas pela interface web (`docs/research/provedores.md`, O1) → pela regra do próprio operador ("manter desabilitadas integrações cuja autorização não esteja estabelecida"), o Maestro **não** automatiza o portal. Segunda opinião da família GPT vem pelo Codex CLI (automação documentada) ou por consulta manual do operador.
 
 ## ADR-008 — LGPD: minimização na importação do CNPJ (2026-12-03, padrão do Maestro; operador pode revisar)
 **Contexto.** Base da Receita mistura dado de empresa com dado de pessoa natural (MEI/empresário individual: nome na razão social; sócios: nome + CPF mascarado; e-mail/telefone de quem cadastrou). Operador não decidiu; brief manda respeitar LGPD e proíbe contato com empresas na V1.
@@ -83,17 +84,37 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Recorte bruto de São Carlos (linhas filtradas da Receita) vai ao COLD cifrado; o HOT guarda só os campos acima.
 **Consequência.** Reverter (importar e-mail/telefone/sócios) exige nova ADR com finalidade declarada.
 
-## ADR-009 — Modelo temporal: observações imutáveis (2026-12-03, pedido do operador; detalha a ADR-004)
-**Contexto.** Daqui a anos queremos reconstruir o estado aproximado da economia comercial de uma cidade em qualquer data: endereço, categoria, aberturas/encerramentos, matriz/filiais, tecnologias, localização, oferta, com origem e confiança. Histórico não se recupera retroativamente.
+## ADR-009 — Modelo temporal bitemporal (2026-12-03, rev. 2 com requisitos do operador; detalha a ADR-004)
+**Contexto.** Reconstruir, anos depois, (a) o estado estimado da economia comercial numa data e (b) o que o sistema sabia numa data. Histórico não se recupera retroativamente. Não implementar inteligência econômica agora — só não impossibilitá-la.
+
+**1. Identidade (nada mutável aqui).** Tabela `entity(id, tipo, chave_natural)` com tipos distintos — `pessoa_juridica` (chave: CNPJ básico), `estabelecimento_cadastral` (chave: CNPJ 14, alfanumérico), `unidade_fisica` (lugar observado; sem chave natural, criada por evidência), `marca`, `grupo_empresarial`. **CNPJ ≠ unidade física**: um CNPJ pode não ter unidade física (virtual/domiciliar), uma unidade pode abrigar vários CNPJs, uma marca abrange várias unidades. Matriz/filial **não** é identidade: é observação (a matriz pode ser transferida). V1 popula só `pessoa_juridica` e `estabelecimento_cadastral`; os demais tipos existem para não exigir migração destrutiva depois.
+
+**2. Observações bitemporais, append-only.** `observation(id, entity_id, atributo, valor jsonb, fonte, ...)` com dois eixos:
+- **Tempo de validade (mundo real):** `valido_desde_min`, `valido_desde_max` — janela de incerteza de quando o valor passou a valer. Igual quando a fonte dá a data efetiva (ex.: data da situação cadastral); quando só sabemos que mudou entre dois snapshots, a janela é (último snapshot com valor antigo, primeiro com valor novo]. **Data do snapshot nunca é tratada como data efetiva.** Fim da validade = início da próxima observação da mesma fonte/atributo (derivado, não gravado).
+- **Tempo de conhecimento (sistema):** `registrado_em` (quando o sistema soube; imutável). Informação antiga descoberta depois = `valido_desde` antigo com `registrado_em` novo.
+- Mais: `ingestion_run_id, evidence_sha256 | evidence_ref, estado` (7 estados), `confianca, precisao, protocolo_versao, extrator_versao, corrige_id`.
+- Grava observação só quando o valor **muda** para aquela (entidade, atributo, fonte).
+- Relações (estabelecimento→pessoa jurídica, →unidade física, →marca, →grupo; matriz/filial) são observações com atributo de relação e `valor = entity_id` alvo — mesma bitemporalidade.
+
+**3. Verificações.** Confirmar sem mudança gera evento compacto `verification(id, observation_id, verificado_em, fonte, protocolo_versao, resultado: confirmado|divergente|nao_localizado|falha, evidence_ref, ingestion_run_id)`. **Atualidade** = idade da última verificação `confirmado`, comparada a um prazo por atributo (`config/freshness.toml`); passou do prazo → `desatualizado` na leitura, mesmo que o valor não tenha mudado.
+
+**4. Conflitos.** Observações conflitantes de fontes diferentes **coexistem**. Valor consolidado = função **determinística e versionada** (`config/resolution.toml`): por atributo, ordem de autoridade das fontes; desempate por validade temporal aplicável, precisão, confiança, evidência, atualidade — nesta ordem, configurável. Resultado em `consolidated_attribute(entity_id, atributo, valor, observation_id_escolhida, regra_versao, motivo, conflito bool, calculado_em)` — derivado, recalculável, nunca fonte primária. "Mais recente" não vence por ser mais recente.
+
+**5. Presença e lacunas.** `snapshot(id, fonte, referencia (mês), layout_versao, manifesto_sha256, obtido_em, cobertura)` e `establishment_seen(entity_id, snapshot_id)`. Ausente num snapshot ≠ encerrado (encerramento só por situação cadastral observada); retorno posterior é registrado normalmente. **Lacunas** (meses sem snapshot) ficam explícitas na tabela `snapshot`; nenhuma observação é inventada dentro delas — a janela de incerteza simplesmente atravessa a lacuna.
+
+**6. Imutabilidade controlada.** Role `_app` e agentes operacionais: sem `UPDATE/DELETE` em `observation`, `verification`, `snapshot`, `establishment_seen` (grant + trigger). Exceção administrativa (privacidade/LGPD, segurança, retenção, restauração, migração): só a role `_owner`, via `scripts/admin/` que exige motivo e autorização registrada, setando `ics.admin_override`; o trigger permite e grava `admin_audit(quem, quando, motivo, autorizado_por, tabela, ids, antes jsonb)`. Agentes nunca recebem credencial `_owner`.
+
+**7. Consultas.** `estado_em(data_mundo, conhecido_ate default now())`: para cada (entidade, atributo), observações com `registrado_em <= conhecido_ate` e `valido_desde_max <= data_mundo` (ou janela contendo a data, marcada `incerto`), resolvidas pela regra do item 4. **Sem vazamento de futuro**: nada registrado depois de `conhecido_ate` entra.
+
+**8. Inteligência econômica futura (não implementar).** O modelo acima já permite calcular nascimento/encerramento, sobrevivência por segmento, mobilidade (endereço/geo ao longo do tempo), densidade e especialização territorial (geo + CNAE + data), expansão de redes (relações com marca/grupo), adoção tecnológica (observações de tecnologia + verificações) e transições de CNAE. Condições a manter: identidade estável, CNAE/endereço/geo/situação como observações, snapshots e lacunas explícitos, nunca apagar.
+
+**9. Snapshots originais.** Preservar no COLD, quando a licença permitir e for viável, cada snapshot bruto usado (com manifesto, sha256, data de referência e `layout_versao`). Para o histórico nacional completo, decidir após F0-09 (volume/tráfego).
+
+## ADR-010 — Backfill histórico da Receita, cedo (2026-12-03, decisão do Maestro após F0-09)
+**Contexto.** F0-09: 43 snapshots mensais contínuos (2023-05 a 2026-11), 294 GB, 30/7/7 colunas em Estabelecimentos/Empresas/Simples no primeiro e no último mês (meses intermediários não comparados). Sem garantia de retenção: a Receita pode apagar ou regravar pastas antigas.
 **Decisão.**
-- **Identidade estável** em `establishment`: `cnpj` (texto, alfanumérico), `cnpj_basico`, `cnpj_ordem`, `matriz_filial`. Relação matriz↔filiais sai de `cnpj_basico` (não precisa tabela própria). Nada mutável mora aqui.
-- **Todo atributo mutável é uma observação** em `observation`, **append-only**: `id, cnpj, atributo, valor jsonb, valido_em` (data a que a fonte se refere — ex.: mês do snapshot da Receita, data do evento cadastral), `observado_em` (quando coletamos), `ingestion_run_id, evidence_sha256, estado` (7 estados), `confianca, protocolo_versao, extrator_versao`.
-  - Grava só quando o valor **muda** em relação à última observação daquele atributo na mesma fonte (evita 1 linha/mês/atributo sem mudança).
-  - `UPDATE`/`DELETE` revogados da role `_app` e bloqueados por trigger. Correção = nova observação que referencia a anterior (`corrige_id`).
-- **Presença por snapshot:** `establishment_seen(cnpj, ingestion_run_id)` registra que o registro existia naquele snapshot — permite datar desaparecimentos sem inferir encerramento (encerramento só com situação cadastral observada).
-- **Snapshots brutos** de cada importação (recorte do território) vão ao COLD cifrado: qualquer ponto do histórico pode ser reprocessado com extratores novos (ADR-006).
-- **Estado atual = view** (`establishment_current`, última observação por atributo). Eventos (abertura, encerramento, mudança de endereço/CNAE, adoção de tecnologia) são **consultas derivadas**, nunca a fonte primária.
-- **Tecnologia/oferta:** "abandono" exige observação positiva de ausência com protocolo que sabe detectar; não ter achado = `não localizado`, nunca "abandonou".
-- **Geolocalização** também é observação (fonte, método, precisão), não coluna sobrescrevível.
-**Consequência.** F1-06 implementa isto no lugar de `establishment_version`/`valid_from`. Consultas "como era em AAAA-MM" = última observação com `valido_em <= data`.
-- **Emenda 2 (2026-12-03):** o operador conectou um portal do chatgpt.com (navegador) como conselheiro. Os termos da OpenAI proíbem extração automática/programática de saídas pela interface web (`docs/research/provedores.md`, O1) → pela regra do próprio operador ("manter desabilitadas integrações cuja autorização não esteja estabelecida"), o Maestro **não** automatiza o portal. Segunda opinião da família GPT vem pelo Codex CLI (automação documentada) ou por consulta manual do operador.
+1. **Recorte de São Carlos, todos os 43 meses, assim que F1-06 + importador existirem**: streaming arquivo a arquivo, filtro `MUNICIPIO=7079`, nada inteiro no disco. Cada mês vira um `snapshot` (ADR-009) com `layout_versao` conferido pelo cabeçalho/contagem de colunas; divergência de layout = parar aquele mês e reportar.
+2. **Manifesto nacional de todos os meses**: durante o streaming, gravar URL, tamanho, sha256 e `Last-Modified` de cada arquivo — prova do que existia, mesmo que a Receita mude depois.
+3. **Originais nacionais no COLD** (5 TB comportam): job de arquivamento em segundo plano, com teto de banda configurável e só depois de o COLD ter passado no teste real com rclone. Valor: expansão futura para outras cidades com histórico. Prioridade abaixo do recorte de São Carlos.
+4. Sem Sócios (ADR-008). `cnpj.tar.gz` (64 GB, a partir de 2025-05) não verificado: não usar até conferir.
+**Consequência.** Tráfego estimado ~267 GB para o recorte (extrapolado, F0-09) + upload equivalente para os originais. Ritmo controlado pelos limites da fonte `receita_cnpj` (ADR-005).
