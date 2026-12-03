@@ -26,11 +26,19 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 8. **Não instale nada no sistema (admin/serviços) sem aprovação do Maestro.** Binários portáteis em `C:\ics\` são permitidos quando a tarefa pedir.
 9. **Disco C: tem ~20 GB livres.** Não baixe arquivos > 1 GB sem processar em streaming e apagar em seguida.
 10. **Segredos** só em `.env*` (ignorado pelo git). Nunca em commit, nota ou mensagem.
+11. **Escopo de escrita.** Buchas escrevem só o entregável da tarefa (ex.: `docs/research/`). Ninguém além do Gerente Codex (infra) lê/escreve `C:\ics\data`, `C:\ics\backups` ou `.env.ops`.
+12. **Exige autorização humana (operador):** qualquer gasto, publicação externa, mudança de credenciais, contato com empresas, ação irreversível, ampliar permissões de agentes.
+13. **Proibido a qualquer agente, inclusive o Maestro:** redefinir métricas para melhorar resultado, baixar critérios de qualidade, excluir falhas das estatísticas, apagar evidências, desabilitar auditoria, declarar meta cumprida sem evidência.
+
+## Estados de uma informação (§9 do brief)
+`confirmado` · `provável` · `não localizado` · `não verificado` · `conflitante` · `desatualizado` · `não aplicável`
 
 ## Como trabalhar
 - Uma tarefa = um entregável num arquivo. Pesquisa → `docs/research/<tema>.md`. Código → onde a tarefa disser.
 - Toda afirmação de pesquisa leva **link da fonte e data de acesso**. Marque o que você testou vs. o que leu.
 - Não edite arquivo que outro agente está editando. Não mexa fora do escopo da tarefa.
 - Commits: só o Gerente Codex e o Maestro commitam em `main`. Buchas entregam arquivos; gerente revisa e commita.
+- Revisões vão em `docs/reviews/<tarefa>.md`, nunca editando o arquivo revisado.
 - Ao terminar, responda ao solicitante com `maestri ask "<nome de quem pediu>" "<resumo + caminho do entregável>"`.
+  Inclua no relatório **tempo gasto e tokens** se sua CLI mostrar; senão escreva `tokens: indisponível`. Nunca estime e chame de medido.
 - Travou (ferramenta não funciona, fonte proíbe, ambiguidade) → reporte em vez de chutar.

@@ -2,15 +2,24 @@
 
 **Fase atual:** 0 — pesquisa e arquitetura. Coleta massiva: **proibida** até validar protocolos no piloto.
 
-## Em andamento
-| ID | Tarefa | Dono | Entregável |
-|---|---|---|---|
-| F0-01 | Instalar Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
-| F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | `docs/research/cnpj-receita.md` |
-| F0-03 | Registro de fontes gratuitas + termos de uso | Bucha Antigravity | `docs/research/fontes.md` |
-| F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | `docs/research/kit-telemetria.md` |
-| F0-05 | Revisar entregas F0-02..04 (evidências, invenções) | Gerente Claude | comentários no próprio arquivo |
+## Tarefas
+| ID | Tarefa | Dono | Estado | Entregável |
+|---|---|---|---|---|
+| F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | em execução | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
+| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, evidências, migrações) | Gerente Codex | aguardando F0-01 | idem + `db/migrations/` |
+| F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em execução | `docs/research/cnpj-receita.md` |
+| F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em execução | `docs/research/fontes.md` |
+| F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | em execução | `docs/research/kit-telemetria.md` |
+| F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
+| F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | em execução | `docs/research/provedores.md` |
+
+Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
+Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
+
+## Pendências com o operador
+- Destino de backup fora do C: (bloqueia 1ª importação não reproduzível).
+- LGPD: guardar ou não telefone/e-mail/nome de MEI e sócios — decidir após F0-02.
 
 ## Riscos abertos
-- Disco C: ~20 GB livres.
-- Backup off-machine sem destino definido.
+- Disco C: ~20 GB livres (limiares na ADR-003).
+- Isolamento de OPS só por banco/credencial, não por usuário Windows (risco aceito, ADR-002).
