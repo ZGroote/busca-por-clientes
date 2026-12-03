@@ -73,3 +73,12 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
   - adaptador `antigravity` **desabilitado** no OPS (`config/providers.toml`); reabilitar só com isolamento real (usuário Windows sem acesso a `C:\ics\secrets` e aos dados — exige ação do operador).
   - **Regra de arquitetura:** IA que lê conteúdo externo roda **sem ferramentas** (texto entra, JSON sai) — busca, leitura de disco e rede são sempre do código determinístico (`fetch.py`). Candidato: modelo local sem ferramentas.
   - O mesmo risco vale para agentes de desenvolvimento que navegam na web (buchas Antigravity, Claude, Codex) — risco aceito na fase de desenvolvimento pelo ADR-002; mitigação: segredos de valor baixo (Postgres só em 127.0.0.1) e o `rclone.conf` com escopo `drive.file`.
+
+## ADR-008 — LGPD: minimização na importação do CNPJ (2026-12-03, padrão do Maestro; operador pode revisar)
+**Contexto.** Base da Receita mistura dado de empresa com dado de pessoa natural (MEI/empresário individual: nome na razão social; sócios: nome + CPF mascarado; e-mail/telefone de quem cadastrou). Operador não decidiu; brief manda respeitar LGPD e proíbe contato com empresas na V1.
+**Decisão (V1).**
+- **Importar:** CNPJ (texto), razão social, nome fantasia, natureza jurídica, porte, situação cadastral e datas, CNAE principal/secundários, endereço comercial, município, opção Simples/MEI.
+- **Não importar:** tabela de sócios (nomes, CPF mascarado, qualificação), e-mail e telefones do cadastro. Não servem à análise de presença digital da V1 e não haverá contato. Canais comerciais públicos vêm depois, de sites, como evidência.
+- Registros de MEI/empresário individual marcados `pessoa_natural_relacionada = true` (razão social contém nome de pessoa): não aparecem em relatórios públicos/painel compartilhado sem revisão.
+- Recorte bruto de São Carlos (linhas filtradas da Receita) vai ao COLD cifrado; o HOT guarda só os campos acima.
+**Consequência.** Reverter (importar e-mail/telefone/sócios) exige nova ADR com finalidade declarada.
