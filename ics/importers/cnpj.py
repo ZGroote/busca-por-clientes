@@ -16,7 +16,7 @@ import tempfile
 import time
 import uuid
 import zlib
-from contextlib import ExitStack, contextmanager, nullcontext, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, date, datetime
 from itertools import batched
 from pathlib import Path
@@ -66,6 +66,14 @@ class DiscoCheio(ImportErrorCNPJ):
     pass
 
 
+class UploadError(ImportErrorCNPJ):
+    pass
+
+
+class OriginalDivergente(ImportErrorCNPJ):
+    pass
+
+
 @contextmanager
 def archive_original(month, name, size):
     """Recebe blocos pelo callable retornado e só promove o objeto após sucesso."""
@@ -78,47 +86,124 @@ def archive_original(month, name, size):
     staged = _join_remote(base, month, f".{name}.{uuid.uuid4().hex}.part")
     command = [os.environ.get("RCLONE_BIN", r"C:\ics\bin\rclone.exe"),
                "--config", os.environ.get("RCLONE_CONFIG", r"C:\ics\secrets\rclone.conf")]
-    process = subprocess.Popen(
-        [*command, "rcat", "--size", str(size), "--", staged],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
+    process = None
     written = 0
 
-    def write(block):
-        nonlocal written
-        if written + len(block) > size:
-            raise ImportErrorCNPJ("Original excede o tamanho informado")
-        process.stdin.write(block)
-        written += len(block)
+    with tempfile.TemporaryFile() as stderr:
+        def abort():
+            nonlocal process
+            if process is None:
+                return
+            if process.poll() is None:
+                with suppress(OSError):
+                    process.kill()
+            process.wait()
+            with suppress(OSError):
+                process.stdin.close()
+            process = None
+            with suppress(OSError):
+                subprocess.run([*command, "deletefile", "--", staged],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    try:
-        yield write
-        if written != size:
-            raise ImportErrorCNPJ("Original incompleto")
-        process.stdin.close()
-        if process.wait():
-            raise ImportErrorCNPJ("Falha no rclone rcat")
-        stat = subprocess.run(
-            [*command, "lsjson", "--stat", "--", staged], check=True,
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        )
-        metadata = json.loads(stat.stdout)
-        if not isinstance(metadata, dict) or metadata.get("Size") != size:
-            raise ImportErrorCNPJ("Tamanho do original no armazenamento diverge da listagem")
-        subprocess.run(
-            [*command, "moveto", "--ignore-times", "--", staged, final], check=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-    except BaseException:
-        if process.poll() is None:
-            process.kill()
-        process.wait()
-        with suppress(OSError):
-            process.stdin.close()
-        with suppress(OSError):
-            subprocess.run([*command, "deletefile", "--", staged],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        raise
+        def failed(error):
+            abort()
+            stderr.seek(max(0, stderr.seek(0, os.SEEK_END) - 1200))
+            tail = stderr.read().decode("utf-8", errors="replace").strip()
+            return UploadError(tail[-300:] or type(error).__name__)
+
+        def write(block):
+            nonlocal process, written
+            try:
+                if process is None:
+                    process = subprocess.Popen(
+                        [*command, "rcat", "--size", str(size), "--", staged],
+                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=stderr,
+                    )
+                if written + len(block) > size:
+                    raise ValueError("Original excede tamanho anunciado")
+                process.stdin.write(block)
+                written += len(block)
+            except (OSError, ValueError) as error:
+                raise failed(error) from None
+
+        try:
+            yield write
+        except BaseException:
+            abort()
+            raise
+
+        if process is not None:
+            try:
+                if written != size:
+                    raise ValueError("Original incompleto")
+                process.stdin.close()
+                if process.wait():
+                    raise subprocess.SubprocessError("rclone rcat")
+                stat = subprocess.run(
+                    [*command, "lsjson", "--stat", "--", staged], check=True,
+                    stdout=subprocess.PIPE, stderr=stderr,
+                )
+                metadata = json.loads(stat.stdout)
+                if not isinstance(metadata, dict) or metadata.get("Size") != size:
+                    raise ValueError("Tamanho remoto divergente")
+                subprocess.run(
+                    [*command, "moveto", "--ignore-times", "--", staged, final], check=True,
+                    stdout=subprocess.DEVNULL, stderr=stderr,
+                )
+            except (OSError, subprocess.SubprocessError, ValueError) as error:
+                raise failed(error) from None
+            except BaseException:
+                abort()
+                raise
+
+
+class UploadAttempt:
+    """Mede um envio opcional e isola suas falhas do fluxo da Receita."""
+
+    def __init__(self, month, name, size, enabled):
+        self.target = month, name, size
+        self.enabled = enabled
+        self.stack = ExitStack()
+        self.writer = None
+        self.started = None
+        self.blocked = 0.0
+        self.seconds = 0.0
+        self.error = None
+        self.ok = False
+
+    def __enter__(self):
+        return self
+
+    def write(self, block):
+        if not self.enabled or self.error is not None:
+            return
+        started = time.perf_counter()
+        if self.started is None:
+            self.started = started
+        try:
+            if self.writer is None:
+                self.writer = self.stack.enter_context(archive_original(*self.target))
+            self.writer(block)
+        except (UploadError, OSError) as error:
+            self.error = str(error) if isinstance(error, UploadError) else type(error).__name__
+            self.stack.close()
+        finally:
+            self.blocked += time.perf_counter() - started
+
+    def __exit__(self, *exc):
+        if self.writer is None or self.error is not None:
+            return
+        started = time.perf_counter()
+        try:
+            self.stack.__exit__(*exc)
+        except UploadError as error:
+            self.error = str(error)
+        else:
+            self.ok = exc[0] is None
+        finished = time.perf_counter()
+        self.blocked += finished - started
+        if self.ok:
+            self.seconds = finished - self.started
 
 
 class ZipInput:
@@ -445,25 +530,22 @@ def in_scope(row, establishments, known, basics):
     return row[0] in basics
 
 
-def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive=False):
+def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive=False, send=True):
     name = entry["nome"]
     establishments, company = name in ESTAB, name in EMPRESAS
     columns = 30 if establishments else 7
     removals = dict.fromkeys(REDACTED_FIELDS, 0)
 
-    def counted(stream, archive_block):
+    upload = UploadAttempt(month, name, entry["bytes"], archive and send)
+
+    def counted(stream):
         for block in stream:
             traffic[0] += len(block)
-            if archive_block is not None:
-                archive_block(block)
+            upload.write(block)
             yield block
 
-    with ExitStack() as resources:
-        archive_block = resources.enter_context(
-            archive_original(month, name, entry["bytes"]) if archive else nullcontext()
-        )
-        stream = resources.enter_context(fetcher.fetch_stream(SOURCE, entry["url"]))
-        member = ZipMember(counted(stream, archive_block))
+    with upload, fetcher.fetch_stream(SOURCE, entry["url"]) as stream:
+        member = ZipMember(counted(stream))
         extracted = extraction_date(member.name, month)
         with atomic_file(target) as raw:
             with gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as compressed, \
@@ -487,7 +569,9 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive
                 raise ImportErrorCNPJ(f"{name}: tamanho do stream diverge da listagem WebDAV")
     return {**entry, "sha256": stream.sha256, "linhas_lidas": read,
             "linhas_mantidas": kept, "data_membro": extracted, "remocoes": removals,
-            "arquivado": archive}
+            "arquivado": True if upload.ok else ("pendente" if archive else False),
+            "erro_envio": upload.error, "segundos_envio": upload.seconds,
+            "segundos_bloqueado_envio": upload.blocked}
 
 
 def recorte_rows(artifact, *, replay_name=None):
@@ -511,15 +595,29 @@ def check_disk(storage):
         raise DiscoCheio("Pausa por limite de armazenamento local")
 
 
-def report_file(report, meta, started):
+def note_upload_error(month, name, error):
+    print(f"{month} {name} envio pendente: {' '.join(error.splitlines())}", file=sys.stderr, flush=True)
+
+
+def report_file(report, meta, started, *, downloaded=False):
     for attribute, count in meta["remocoes"].items():
         report["remocoes"][attribute] += count
     report["arquivos"].append({key: meta[key] for key in (
         "nome", "linhas_lidas", "linhas_mantidas", "bytes", "sha256",
     )})
-    if meta.get("arquivado"):
+    if meta.get("arquivado") is True:
         report["originais_arquivados"] += 1
         report["originais_bytes"] += meta["bytes"]
+        if downloaded:
+            report["bytes_enviados"] += meta["bytes"]
+            report["segundos_envio"] += meta.get("segundos_envio", 0)
+            report["segundos_bloqueado_envio"] += meta.get("segundos_bloqueado_envio", 0)
+    elif meta.get("arquivado") == "pendente":
+        report["arquivos_pendentes"].append(meta["nome"])
+        if meta.get("erro_envio"):
+            report["erros_envio"][meta["nome"]] = meta["erro_envio"]
+            if downloaded:
+                note_upload_error(report["mes"], meta["nome"], meta["erro_envio"])
     print(f"{report['mes']} {meta['nome']} lidas={meta['linhas_lidas']} mantidas={meta['linhas_mantidas']} "
           f"segundos={time.perf_counter() - started:.3f}", file=sys.stderr, flush=True)
 
@@ -544,30 +642,31 @@ def download_cache(fetcher, storage, entries, folder, month, known, sleep, traff
             if (cached["contexto"] != context
                     or cached["data_membro"][:7] != month
                     or cached["recorte_sha256"] != file_sha256(target)
-                    or (archive and not cached.get("arquivado"))):
+                    or (archive and cached.get("arquivado") not in (True, "pendente"))):
                 cached = None
         except (OSError, ValueError, KeyError, TypeError):
             cached = None
-        if cached is None:
+        downloaded = cached is None
+        if downloaded:
             restarts = 0
             while True:
                 check_disk(storage)
                 try:
                     metadata = filter_zip(fetcher, entries[name], target, month, known, basics, traffic,
-                                          archive=archive)
+                                          archive=archive, send=restarts < 2)
                     break
                 except FetchDeferred as error:
                     wait_for_release(error, sleep)
                 except SourceSuspended:
                     raise
-                except (FetchError, ImportErrorCNPJ, OSError, subprocess.SubprocessError, ValueError) as error:
+                except (FetchError, ImportErrorCNPJ, OSError) as error:
                     if restarts == 2 or (not archive and not isinstance(error, FetchRestartRequired)):
                         raise
                     restarts += 1
             cached = {**metadata, "contexto": context, "recorte_sha256": file_sha256(target)}
             save_json(marker, cached)
         selected[name] = (target, cached)
-        report_file(report, cached, started)
+        report_file(report, cached, started, downloaded=downloaded)
         if name in ESTAB:
             basics.update(row[0] for row in recorte_rows(target))
     return selected, basics
@@ -798,14 +897,16 @@ def empty_report(month):
     report = dict.fromkeys((
         "estabelecimentos_sao_carlos", "ativos", "baixados", "outras_situacoes", "fora_do_territorio",
         "empresas_ausentes", "observacoes_novas", "segundos", "bytes_trafegados", "hot_bytes",
-        "originais_arquivados", "originais_bytes",
+        "originais_arquivados", "originais_bytes", "bytes_enviados", "segundos_envio",
+        "segundos_bloqueado_envio",
     ), 0)
     return {**report, "mes": month, "referencia": None, "run_id": None,
             "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory(),
-            "remocoes": dict.fromkeys(REDACTED_FIELDS, 0)}
+            "remocoes": dict.fromkeys(REDACTED_FIELDS, 0), "banco_bytes": None,
+            "upload_bytes_por_segundo": None, "arquivos_pendentes": [], "erros_envio": {}}
 
 
-def store_recortes(storage, selected, entries, month, reference):
+def store_recortes(storage, selected, entries, month, reference, *, archive=False):
     artifact_bytes = 0
     for path, _ in selected.values():
         body = path.read_bytes()
@@ -819,10 +920,75 @@ def store_recortes(storage, selected, entries, month, reference):
             item.update({key: meta[key] for key in (
                 "sha256", "recorte_sha256", "linhas_lidas", "linhas_mantidas", "remocoes",
             )})
+            if archive:
+                item["arquivo_cold"] = "ok" if meta["arquivado"] is True else "pendente"
         files.append(item)
     body = json_bytes({"mes": month, "referencia": reference, "arquivos": files})
     storage.put(body, group=f"receita/manifesto/{month}", reproducible=False)
     return hashlib.sha256(body).hexdigest(), artifact_bytes + len(body)
+
+
+def enviar_pendente(fetcher, month, item, sleep):
+    while True:
+        upload = UploadAttempt(month, item["nome"], item["bytes"], True)
+        try:
+            with upload, fetcher.fetch_stream(SOURCE, item["url"]) as stream:
+                for block in stream:
+                    upload.write(block)
+                if not stream.sha256:
+                    raise FetchError("Hash indisponível para o original")
+                if stream.sha256 != item["sha256"]:
+                    raise OriginalDivergente(item["nome"])
+            return upload
+        except FetchDeferred as error:
+            wait_for_release(error, sleep)
+
+
+def arquivar_pendentes(fetcher, storage, months, sleep):
+    report = {"status": "concluido", "enviados": 0, "bytes_enviados": 0, "pendentes": 0,
+              "divergentes": 0, "sem_manifesto": [], "erros_envio": {}}
+    consecutive = 0
+    for month in months:
+        group = f"receita/manifesto/{month}"
+        manifests = storage.objects(group)
+        if not manifests:
+            report["sem_manifesto"].append(month)
+            continue
+        manifest = json.loads(storage.get(manifests[-1]))
+        changed = False
+        try:
+            for item in manifest["arquivos"]:
+                if item.get("arquivo_cold") != "pendente":
+                    continue
+                try:
+                    upload = enviar_pendente(fetcher, month, item, sleep)
+                except OriginalDivergente:
+                    item["arquivo_cold"] = "divergente"
+                    report["divergentes"] += 1
+                    changed = True
+                    consecutive = 0
+                    continue
+                if upload.ok:
+                    item["arquivo_cold"] = "ok"
+                    report["enviados"] += 1
+                    report["bytes_enviados"] += item["bytes"]
+                    changed = True
+                    consecutive = 0
+                    continue
+                error = upload.error or "EnvioIncompleto"
+                report["erros_envio"][item["nome"]] = error
+                note_upload_error(month, item["nome"], error)
+                consecutive += 1
+                if consecutive == 2:
+                    report["status"] = "pausado"
+                    break
+        finally:
+            if changed:
+                storage.put(json_bytes(manifest), group=group, reproducible=False)
+        report["pendentes"] += sum(item.get("arquivo_cold") == "pendente" for item in manifest["arquivos"])
+        if report["status"] == "pausado":
+            break
+    return report
 
 
 def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment, *, replay=False, archive=False):
@@ -897,7 +1063,8 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
             report["referencia"] = reference
             check_disk(storage)
             print(f"{month} gravação de recortes e manifesto", file=sys.stderr, flush=True)
-            manifest_hash, artifact_bytes = store_recortes(storage, selected, entries, month, reference)
+            manifest_hash, artifact_bytes = store_recortes(storage, selected, entries, month, reference,
+                                                          archive=archive)
         report["referencia"] = reference
         check_disk(storage)
         stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report)
@@ -917,6 +1084,10 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
 
     report.update(segundos=round(time.perf_counter() - started, 3),
                   bytes_trafegados=traffic[0], pico_ram_bytes=peak_memory())
+    if not replay:
+        report["banco_bytes"], = cursor.execute("SELECT pg_database_size(current_database())").fetchone()
+        if report["segundos_envio"]:
+            report["upload_bytes_por_segundo"] = report["bytes_enviados"] / report["segundos_envio"]
     save_json(folder / "relatorio.json", report)
     return report
 
@@ -964,6 +1135,7 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None, workdir=None, slee
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--from-recorte", action="store_true")
     modes.add_argument("--arquivar-originais", action="store_true")
+    modes.add_argument("--arquivar-pendentes", action="store_true")
     args = parser.parse_args(argv)
     if args.mes is None and (args.desde is None or args.ate is None):
         parser.error("Use --mes ou --desde e --ate")
@@ -986,6 +1158,13 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None, workdir=None, slee
         if not locked:
             raise ImportErrorCNPJ("Já existe uma importação CNPJ em andamento neste banco")
         try:
+            if args.arquivar_pendentes:
+                if storage is None:
+                    os.environ.setdefault("ICS_STORAGE_ROOT", str(Path(r"C:\ics\evidence") / args.env))
+                    storage = StorageManager()
+                report = arquivar_pendentes(fetcher, storage, months, sleep)
+                print(json_bytes(report).decode("utf-8"))
+                return report
             for month in months:
                 report = import_month(conn, cursor, fetcher, storage, root, month, sleep, args.env,
                                       replay=args.from_recorte, archive=args.arquivar_originais)

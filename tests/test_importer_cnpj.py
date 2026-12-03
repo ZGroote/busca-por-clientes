@@ -8,12 +8,15 @@ import json
 import os
 import socket
 import struct
+import subprocess
+import sys
 import time
 import zipfile
 from collections import Counter
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from email.message import Message
+from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 
@@ -192,6 +195,17 @@ class _Storage:
     def should_pause(self):
         return self.pause()
 
+    def objects(self, group):
+        return list(dict.fromkeys(
+            hashlib.sha256(data).hexdigest() for name, _, data in self.writes if name == group
+        ))
+
+    def get(self, sha256):
+        for _, _, data in self.writes:
+            if hashlib.sha256(data).hexdigest() == sha256:
+                return data
+        raise KeyError(sha256)
+
 
 @pytest.fixture
 def importer():
@@ -223,12 +237,17 @@ def scenario(importer, app, tmp_path, monkeypatch):
     workdir = tmp_path / "import"
     sleeps = []
 
-    def run(month=NOV, *, until=None, archive=False):
+    def run(month=NOV, *, until=None, archive=False, pending=False, on_sleep=None):
         period = ["--mes", month] if until is None else ["--desde", month, "--ate", until]
+        options = []
+        if archive:
+            options.append("--arquivar-originais")
+        if pending:
+            options.append("--arquivar-pendentes")
         return importer(
-            ["--env", "dev", *period, *(["--arquivar-originais"] if archive else [])],
+            ["--env", "dev", *period, *options],
             fetcher=fetcher, storage=storage,
-            conn=app, workdir=workdir, sleep=sleeps.append,
+            conn=app, workdir=workdir, sleep=sleeps.append if on_sleep is None else on_sleep,
         )
 
     return app, fetcher, storage, workdir, sleeps, run
@@ -553,6 +572,7 @@ def test_14_manifesto_nacional_tamanhos_e_sha256_do_stream(scenario):
     reports = {file["nome"]: file for file in report["arquivos"]}
     for name, payload in files.items():
         entry = by_url[f"{BASE}{NOV}/{name}"]
+        assert "arquivo_cold" not in entry
         assert entry["last_modified"] == LAST_MODIFIED
         assert entry.get("tamanho", entry.get("bytes")) == len(payload)
         if name in REQUIRED:
@@ -951,3 +971,320 @@ def test_25_pede_arquivamento_e_refaz_cache_sem_original(scenario, local_archive
     _assert_archive(run(archive=True), local_archive, files)
     assert fetcher.attempts == Counter({(NOV, name): 1 for name in REQUIRED}) + previous
     assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+
+
+@pytest.fixture
+def rclone_probe(tmp_path, monkeypatch):
+    destination = tmp_path / "rclone-local"
+    destination.mkdir()
+    config = tmp_path / "rclone-empty.conf"
+    config.touch()
+    executable = tmp_path / "rclone-probe.exe"
+    executable.touch()
+    script = tmp_path / "rclone_probe.py"
+    script.write_text(
+        """
+import json
+import os
+import sys
+from pathlib import Path
+
+root = Path(os.environ["ICS_ORIGINAIS_REMOTE"]).resolve()
+args = sys.argv[1:]
+command = next(arg for arg in args if arg in {"rcat", "lsjson", "moveto", "deletefile", "delete"})
+paths = [Path(arg).resolve() for arg in args if arg.startswith(str(root))]
+assert paths and all(path.is_relative_to(root) for path in paths)
+target = paths[0]
+fail = os.environ.get("ICS_FAKE_RCLONE_FAIL") == "1"
+if command == "rcat":
+    data = sys.stdin.buffer.read()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    if fail:
+        print("erro simulado de envio " + "x" * 420 + " FIM-DO-ERRO", file=sys.stderr)
+        sys.exit(1)
+elif command == "lsjson":
+    entry = {"Name": target.name, "Size": target.stat().st_size + int(fail), "IsDir": False}
+    print(json.dumps(entry if "--stat" in args else [entry]))
+elif command == "moveto":
+    if fail:
+        print("falha sintetica de promocao", file=sys.stderr)
+        sys.exit(1)
+    target.replace(paths[1])
+else:
+    target.unlink(missing_ok=True)
+""",
+        encoding="utf-8",
+    )
+    for key in tuple(os.environ):
+        if key.startswith("RCLONE_"):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("RCLONE_BIN", str(executable))
+    monkeypatch.setenv("RCLONE_CONFIG", str(config))
+    monkeypatch.setenv("ICS_ORIGINAIS_REMOTE", str(destination))
+    calls, failures = [], {}
+    spawn = subprocess.Popen
+
+    def launch(args, *positional, **kwargs):
+        if not isinstance(args, (list, tuple)) or Path(args[0]) != executable:
+            return spawn(args, *positional, **kwargs)
+        command = next(arg for arg in args if arg in {"rcat", "lsjson", "moveto", "deletefile", "delete"})
+        calls.append((command, tuple(args[1:])))
+        ordinal = sum(previous == command for previous, _ in calls)
+        selected = ordinal in failures.get(command, set())
+        if command == "rcat" and ordinal in failures.get("spawn", set()):
+            raise OSError("rclone sintético indisponível")
+        env = dict(os.environ if kwargs.get("env") is None else kwargs["env"])
+        env["ICS_FAKE_RCLONE_FAIL"] = str(int(selected))
+        return spawn([sys.executable, "-B", str(script), *args[1:]], *positional, **{**kwargs, "env": env})
+
+    monkeypatch.setattr(subprocess, "Popen", launch)
+    return destination, calls, failures
+
+
+def _manifest_group(month):
+    return f"receita/manifesto/{month}"
+
+
+def _manifest_files(manifest):
+    return {entry["nome"]: entry for entry in manifest["arquivos"]}
+
+
+def _latest_archive_manifest(storage, month=NOV):
+    return json.loads(storage.get(storage.objects(_manifest_group(month))[-1]))
+
+
+def _seed_pending(storage, month, files, pending):
+    manifest = {
+        "mes": month, "referencia": f"{month}-14",
+        "arquivos": [
+            {"nome": name, "url": f"{BASE}{month}/{name}", "bytes": len(payload),
+             "tamanho": len(payload), "last_modified": LAST_MODIFIED,
+             "sha256": hashlib.sha256(payload).hexdigest(),
+             "arquivo_cold": "pendente" if name in pending else "ok"}
+            for name, payload in files.items() if name in REQUIRED
+        ],
+    }
+    storage.put(json.dumps(manifest).encode(), group=_manifest_group(month), reproducible=False)
+    return manifest
+
+
+def _assert_no_temporary_archive(destination):
+    assert all(path.name.endswith(".zip") for path in destination.rglob("*") if path.is_file())
+
+
+@pytest.mark.parametrize("failure", ["spawn", "rcat", "lsjson", "moveto"])
+def test_26_f107d_envio_falha_sem_rebaixar_e_mes_publica(scenario, rclone_probe, capsys, failure):
+    app, fetcher, storage, _, _, run = scenario
+    destination, _, failures = rclone_probe
+    failures[failure] = {1}
+    files = fetcher.months[NOV] = _month()
+    first = "Estabelecimentos0.zip"
+    report = run(archive=True)
+
+    assert fetcher.attempts == Counter({(NOV, name): 1 for name in REQUIRED})
+    assert fetcher.completed == fetcher.attempts
+    assert [item["referencia"] for item in _published(app)] == [NOV_REF]
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
+    assert report["arquivos_pendentes"] == [first]
+    error = report["erros_envio"][first]
+    assert error and len(error) <= 300
+    if failure == "rcat":
+        assert error.endswith("FIM-DO-ERRO")
+    assert any(
+        first in line and any(word in line.casefold() for word in ("pendente", "envio", "falha", "rclone"))
+        for line in capsys.readouterr().err.splitlines()
+    )
+    statuses = {name: entry["arquivo_cold"] for name, entry in
+                _manifest_files(_latest_archive_manifest(storage)).items() if name in REQUIRED}
+    assert statuses == {name: "pendente" if name == first else "ok" for name in REQUIRED}
+    assert {path.name: path.read_bytes() for path in (destination / NOV).iterdir()} == {
+        name: files[name] for name in REQUIRED if name != first
+    }
+    _assert_no_temporary_archive(destination)
+
+    sent = sum(len(files[name]) for name in REQUIRED if name != first)
+    assert report["bytes_enviados"] == sent
+    assert report["bytes_trafegados"] >= sum(len(files[name]) for name in REQUIRED)
+    assert report["segundos_envio"] > 0
+    assert 0 <= report["segundos_bloqueado_envio"] <= report["segundos_envio"] + 0.001
+    assert report["upload_bytes_por_segundo"] == pytest.approx(sent / report["segundos_envio"], rel=0.03)
+    assert report["banco_bytes"] == app.execute(
+        "SELECT pg_database_size(current_database()) AS size"
+    ).fetchone()["size"] > 0
+    assert report["segundos"] > 0 and report["hot_bytes"] > 0
+
+
+def test_27_f107d_checkpoint_pendente_e_reusado_sem_download_ou_envio(scenario, rclone_probe):
+    app, fetcher, storage, workdir, _, run = scenario
+    destination, calls, failures = rclone_probe
+    failures["rcat"] = {1}
+    fetcher.months[NOV] = _month()
+    storage.pause = lambda: len(fetcher.completed) == len(REQUIRED)
+    assert run(archive=True)["status"] == "pausado"
+    assert _published(app) == []
+    assert fetcher.completed == Counter({(NOV, name): 1 for name in REQUIRED})
+    marker = json.loads((workdir / NOV / "Estabelecimentos0.json").read_text(encoding="utf-8"))
+    assert marker["arquivado"] == "pendente"
+    attempts, before = fetcher.attempts.copy(), list(calls)
+    _assert_no_temporary_archive(destination)
+
+    storage.pause = lambda: False
+    report = run(archive=True)
+    assert [item["referencia"] for item in _published(app)] == [NOV_REF]
+    assert fetcher.attempts == attempts and calls == before
+    assert report["arquivos_pendentes"] == ["Estabelecimentos0.zip"]
+    assert report["bytes_enviados"] == report["segundos_envio"] == report["segundos_bloqueado_envio"] == 0
+    assert report["upload_bytes_por_segundo"] is None
+
+
+def test_28_f107d_arquiva_pendentes_e_segunda_execucao_e_noop(scenario, rclone_probe):
+    app, fetcher, storage, workdir, _, run = scenario
+    destination, calls, _ = rclone_probe
+    files = fetcher.months[NOV] = _month()
+    names = REQUIRED[:2]
+    original = _seed_pending(storage, NOV, files, names)
+    fetcher.defer.add((NOV, names[0]))
+    waited = []
+
+    def sleep(seconds):
+        assert calls == []
+        waited.append(seconds)
+
+    report = run(NOV, until=DEC, pending=True, on_sleep=sleep)
+    assert len(waited) == 1 and 1100 < waited[0] <= 1201
+
+    assert report["enviados"] == 2
+    assert report["bytes_enviados"] == sum(len(files[name]) for name in names)
+    assert report["sem_manifesto"] == [DEC]
+    expected_attempts = Counter({(NOV, names[0]): 2, (NOV, names[1]): 1})
+    assert fetcher.attempts == expected_attempts
+    assert fetcher.listings == {}
+    assert {path.name: path.read_bytes() for path in (destination / NOV).iterdir()} == {
+        name: files[name] for name in names
+    }
+    for name in names:
+        _manifest_files(original)[name]["arquivo_cold"] = "ok"
+    assert _latest_archive_manifest(storage) == original
+    assert len(storage.objects(_manifest_group(NOV))) == 2
+    assert not list(workdir.rglob("*.zip"))
+    _assert_no_temporary_archive(destination)
+
+    before = list(calls)
+    assert run(pending=True)["enviados"] == 0
+    assert len(storage.objects(_manifest_group(NOV))) == 2
+    assert calls == before and fetcher.attempts == expected_attempts
+    for table in ("ingestion_run", "snapshot", "entity", "observation"):
+        assert _count(app, table) == 0
+
+
+def test_29_f107d_sha_divergente_nao_e_promovido(scenario, rclone_probe):
+    app, fetcher, storage, _, _, run = scenario
+    destination, calls, _ = rclone_probe
+    files = _month()
+    name = REQUIRED[0]
+    original = _seed_pending(storage, NOV, files, [name])
+    payload = files[name]
+    fetcher.months[NOV] = {**files, name: payload[:-1] + bytes([payload[-1] ^ 1])}
+    report = run(pending=True)
+
+    assert report["enviados"] == report["bytes_enviados"] == 0
+    assert fetcher.attempts == Counter({(NOV, name): 1})
+    assert not any(command == "moveto" for command, _ in calls)
+    assert not any(path.is_file() for path in destination.rglob("*"))
+    _manifest_files(original)[name]["arquivo_cold"] = "divergente"
+    assert _latest_archive_manifest(storage) == original
+    assert len(storage.objects(_manifest_group(NOV))) == 2
+    assert _count(app, "ingestion_run") == 0
+
+
+def test_30_f107d_duas_falhas_consecutivas_pausam_e_salvam_progresso(scenario, rclone_probe):
+    app, fetcher, storage, _, _, run = scenario
+    destination, _, failures = rclone_probe
+    failures["rcat"] = {1, 3, 4}
+    files = fetcher.months[NOV] = _month()
+    fetcher.months[DEC] = _month(DEC_REF)
+    names = REQUIRED[:5]
+    original = _seed_pending(storage, NOV, files, names)
+    _seed_pending(storage, DEC, fetcher.months[DEC], [names[0]])
+    report = run(NOV, until=DEC, pending=True)
+
+    assert report["status"] == "pausado"
+    assert report["enviados"] == 1
+    assert fetcher.attempts == Counter({(NOV, name): 1 for name in names[:4]})
+    assert {path.name: path.read_bytes() for path in (destination / NOV).iterdir()} == {
+        names[1]: files[names[1]],
+    }
+    _manifest_files(original)[names[1]]["arquivo_cold"] = "ok"
+    assert _latest_archive_manifest(storage) == original
+    assert len(storage.objects(_manifest_group(NOV))) == 2
+    assert len(storage.objects(_manifest_group(DEC))) == 1
+    assert set(report["erros_envio"]) == {names[0], names[2], names[3]}
+    _assert_no_temporary_archive(destination)
+    assert _count(app, "ingestion_run") == 0
+
+
+def test_31_f107d_fetch_deferred_nao_abre_rclone_antes_do_primeiro_bloco(
+    scenario, rclone_probe, monkeypatch,
+):
+    app, fetcher, _, _, _, run = scenario
+    _, calls, _ = rclone_probe
+    fetcher.months[NOV] = _month()
+    original_fetch = fetcher.fetch_stream
+    first = (NOV, REQUIRED[0])
+    slept = []
+
+    @contextmanager
+    def defer_on_iteration(source_id, url):
+        with original_fetch(source_id, url) as stream:
+            if fetcher.attempts[first] == 1 and url.endswith("/" + first[1]):
+                def deferred():
+                    yield from ()
+                    raise FetchDeferred(source_id, time.time() + 1200)
+
+                stream._blocks = deferred()
+            yield stream
+
+    def sleep(seconds):
+        assert calls == [], "rclone acionado antes do primeiro bloco"
+        slept.append(seconds)
+
+    monkeypatch.setattr(fetcher, "fetch_stream", defer_on_iteration)
+    report = run(archive=True, on_sleep=sleep)
+    assert len(slept) == 1 and 1100 < slept[0] <= 1201
+    assert fetcher.attempts[first] == 2
+    assert report["originais_arquivados"] == len(REQUIRED)
+    assert [item["referencia"] for item in _published(app)] == [NOV_REF]
+
+
+def test_32_f107d_terceira_tentativa_da_receita_nao_envia(scenario, rclone_probe, monkeypatch):
+    app, fetcher, storage, _, _, run = scenario
+    destination, calls, _ = rclone_probe
+    files = fetcher.months[NOV] = _month()
+    name = REQUIRED[0]
+    original_fetch = fetcher.fetch_stream
+    uploads_before_file = []
+
+    @contextmanager
+    def interrupt_twice(source_id, url):
+        first = url.endswith("/" + name)
+        if first:
+            uploads_before_file.append(sum(command == "rcat" for command, _ in calls))
+            if fetcher.attempts[NOV, name] < 2:
+                fetcher.restart.add((NOV, name))
+                fetcher.restart_after_blocks = 7
+        with original_fetch(source_id, url) as stream:
+            yield stream
+
+    monkeypatch.setattr(fetcher, "fetch_stream", interrupt_twice)
+    report = run(archive=True)
+    assert uploads_before_file == [0, 1, 2]
+    assert fetcher.attempts[NOV, name] == 3
+    assert fetcher.completed[NOV, name] == 1
+    assert sum(command == "rcat" for command, _ in calls) == len(REQUIRED) + 1
+    assert report["arquivos_pendentes"] == [name]
+    assert report["bytes_enviados"] == sum(len(files[file]) for file in REQUIRED if file != name)
+    assert _manifest_files(_latest_archive_manifest(storage))[name]["arquivo_cold"] == "pendente"
+    assert not (destination / NOV / name).exists()
+    _assert_no_temporary_archive(destination)
+    assert [item["referencia"] for item in _published(app)] == [NOV_REF]
