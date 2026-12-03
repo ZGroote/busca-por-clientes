@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 if (!$SecretsDir) { $SecretsDir = if ($env:ICS_SECRETS_DIR) { $env:ICS_SECRETS_DIR } else { Join-Path $Root 'secrets' } }
 New-Item -ItemType Directory -Force -Path $SecretsDir | Out-Null
 $bin = Join-Path $Root 'pgsql\bin'
-foreach ($p in @('data\ops','data\labdev','evidence\lab','evidence\dev','evidence\ops','backups\lab','backups\dev','backups\ops')) { New-Item -ItemType Directory -Force -Path (Join-Path $Root $p) | Out-Null }
+foreach ($p in @('data\ops','data\labdev','state','evidence\lab','evidence\dev','evidence\ops','backups\lab','backups\dev','backups\ops','backups\state')) { New-Item -ItemType Directory -Force -Path (Join-Path $Root $p) | Out-Null }
 if (!(Test-Path (Join-Path $bin 'initdb.exe'))) { throw "PostgreSQL não encontrado em $bin. Extraia o zip oficial primeiro." }
 if (!(Test-Path (Join-Path $bin 'pg_ctl.exe'))) { throw 'pg_ctl.exe ausente.' }
 if (!(Test-Path (Join-Path $Root 'pgsql\share\extension\postgis.control'))) { throw "PostGIS para PG17 não encontrado em $Root\pgsql. Extraia o bundle oficial." }
@@ -30,18 +30,23 @@ try {
   }
   & (Join-Path $PSScriptRoot 'start.ps1') -Root $Root
   $env:PGPASSWORD = $adminPass
-  foreach ($spec in @(@{Db='ics_ops';Role='ics_ops';Port=5433;Env='.env.ops'},@{Db='ics_dev';Role='ics_dev';Port=5434;Env='.env.dev'},@{Db='ics_lab';Role='ics_lab';Port=5434;Env='.env.lab'})) {
-    $envPath = Join-Path $SecretsDir $spec.Env; $pass = Get-EnvValue $envPath 'PGPASSWORD' (New-Secret); Write-Env $envPath "PGHOST=127.0.0.1`nPGPORT=$($spec.Port)`nPGDATABASE=$($spec.Db)`nPGUSER=$($spec.Role)`nPGPASSWORD=$pass`n"
-    $sql = "DO `$`$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='$($spec.Role)') THEN CREATE ROLE $($spec.Role) LOGIN PASSWORD '$pass'; ELSE ALTER ROLE $($spec.Role) WITH LOGIN PASSWORD '$pass'; END IF; END `$`$;"
+  foreach ($spec in @(@{Db='ics_ops';Name='ops';Port=5433},@{Db='ics_dev';Name='dev';Port=5434},@{Db='ics_lab';Name='lab';Port=5434})) {
+    $owner = '{0}_owner' -f $spec.Name; $app = '{0}_app' -f $spec.Name
+    $ownerEnv = Join-Path $SecretsDir ".env.$($spec.Name)"; $appEnv = Join-Path $SecretsDir ".env.$($spec.Name).app"
+    $ownerPass = if ((Get-EnvValue $ownerEnv 'PGUSER' '') -ceq $owner) { Get-EnvValue $ownerEnv 'PGPASSWORD' (New-Secret) } else { New-Secret }
+    $appPass = if ((Get-EnvValue $appEnv 'PGUSER' '') -ceq $app) { Get-EnvValue $appEnv 'PGPASSWORD' (New-Secret) } else { New-Secret }
+    Write-Env $ownerEnv "PGHOST=127.0.0.1`nPGPORT=$($spec.Port)`nPGDATABASE=$($spec.Db)`nPGUSER=$owner`nPGPASSWORD=$ownerPass`n"
+    Write-Env $appEnv "PGHOST=127.0.0.1`nPGPORT=$($spec.Port)`nPGDATABASE=$($spec.Db)`nPGUSER=$app`nPGPASSWORD=$appPass`n"
+    $sql = "DO `$`$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='$owner') THEN CREATE ROLE $owner LOGIN PASSWORD '$ownerPass'; ELSE ALTER ROLE $owner WITH LOGIN PASSWORD '$ownerPass'; END IF; IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='$app') THEN CREATE ROLE $app LOGIN PASSWORD '$appPass'; ELSE ALTER ROLE $app WITH LOGIN PASSWORD '$appPass'; END IF; END `$`$;"
     $roleSql = Join-Path $env:TEMP ('.ics-role-' + [guid]::NewGuid().ToString('N') + '.sql'); Set-Content -Path $roleSql -Value $sql -Encoding ascii
     try { & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -f $roleSql } finally { Remove-Item $roleSql -Force -ErrorAction SilentlyContinue }
     if ($LASTEXITCODE) { throw "Falha ao criar role $($spec.Role)" }
     $exists = & (Join-Path $bin 'psql.exe') -X -At -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c "SELECT 1 FROM pg_database WHERE datname='$($spec.Db)'"
     if ($LASTEXITCODE) { throw "Falha ao verificar banco $($spec.Db)" }
-    if (!$exists) { & (Join-Path $bin 'createdb.exe') -h 127.0.0.1 -p $spec.Port -U ics_admin -O ics_admin $spec.Db; if ($LASTEXITCODE) { throw "Falha ao criar banco $($spec.Db)" } }
-    & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c "REVOKE CONNECT ON DATABASE $($spec.Db) FROM PUBLIC" -c "GRANT CONNECT ON DATABASE $($spec.Db) TO $($spec.Role)"
+    if (!$exists) { & (Join-Path $bin 'createdb.exe') -h 127.0.0.1 -p $spec.Port -U ics_admin -O $owner $spec.Db; if ($LASTEXITCODE) { throw "Falha ao criar banco $($spec.Db)" } }
+    & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c "ALTER DATABASE $($spec.Db) OWNER TO $owner" -c "REVOKE CONNECT ON DATABASE $($spec.Db) FROM PUBLIC, ics_$($spec.Name)" -c "GRANT CONNECT ON DATABASE $($spec.Db) TO $owner, $app"
     if ($LASTEXITCODE) { throw "Falha ao configurar banco $($spec.Db)" }
-    & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d $spec.Db -c 'CREATE EXTENSION IF NOT EXISTS postgis'
-    if ($LASTEXITCODE) { throw "Falha ao criar PostGIS em $($spec.Db)" }
+    & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d $spec.Db -c "ALTER SCHEMA public OWNER TO $owner" -c 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' -c "GRANT USAGE ON SCHEMA public TO $app" -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO $app" -c "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO $app" -c "ALTER DEFAULT PRIVILEGES FOR ROLE $owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO $app" -c "ALTER DEFAULT PRIVILEGES FOR ROLE $owner IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO $app" -c 'CREATE EXTENSION IF NOT EXISTS postgis' -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS unaccent' -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'
+    if ($LASTEXITCODE) { throw "Falha ao configurar schema/extensões em $($spec.Db)" }
   }
 } finally { Remove-Item $pwfile -Force -ErrorAction SilentlyContinue; Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }

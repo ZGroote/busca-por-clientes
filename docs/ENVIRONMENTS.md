@@ -31,3 +31,17 @@ Conexões de `ics_dev` a `ics_ops` e `ics_lab`: ambas recusadas. Backups custom 
 ```
 
 Fontes oficiais consultadas em 2026-12-03: [EDB PostgreSQL binaries](https://www.enterprisedb.com/download-postgresql-binaries), [ZIP EDB 17.12-2](https://get.enterprisedb.com/postgresql/postgresql-17.12-2-windows-x64-binaries.zip) e [SHA-256](https://get.enterprisedb.com/postgresql/postgresql-17.12-2-windows-x64-binaries.zip.sha256); [PostGIS PG17 archive](https://download.osgeo.org/postgis/windows/pg17/archive/) e [ZIP 3.6.2](https://download.osgeo.org/postgis/windows/pg17/archive/postgis-bundle-pg17-3.6.2x64.zip) com [MD5](https://download.osgeo.org/postgis/windows/pg17/archive/postgis-bundle-pg17-3.6.2x64.zip.md5).
+
+## Adendo F0-01b
+
+- `.env.ops`, `.env.dev` e `.env.lab` em `C:\ics\secrets` são credenciais `<amb>_owner` usadas pelo executor de migrações. As credenciais de aplicação ficam em `.env.<amb>.app` e usam `<amb>_app`.
+- `scripts/infra/backup_state.py` percorre `C:\ics\state` e usa `sqlite3.Connection.backup()` para gerar cópia consistente de cada banco SQLite em `C:\ics\backups\state`, com manifesto e SHA-256. `backup.ps1` executa esse passo antes dos dumps.
+
+### Verificação local F0-01b — 2026-12-03
+
+- Os três bancos têm roles `<amb>_owner` e `<amb>_app`, e `postgis`, `pgcrypto`, `unaccent` e `pg_trgm`. Os fingerprints de `schema_migrations` são iguais; quatro versões estavam no diretório e uma segunda execução marcou todas como já aplicadas.
+- O restore-test comparou os nomes e a contagem de linhas de 12 tabelas em cada banco. Login de cada role app passou; `dev_app` não conectou a `ics_lab`.
+- O backup local gerou dumps de banco e de globals, checksums, manifesto e espelho incremental de evidências. O restore-test passou após esses dumps. `C:\ics\state` estava vazio, então não houve SQLite real a copiar; o teste temporário com WAL validou a cópia por `sqlite3.Connection.backup()` e o manifesto.
+- `stats.ps1` reportou 23.015.694.336 bytes livres e `actions=[]`. Os gatilhos de backup diário, restore-test semanal e startup no logon estão registrados; a verificação de startup passou sem criar alerta.
+- Rclone v1.76.0 está em `C:\ics\bin\rclone.exe`; o ZIP foi conferido com SHA-256 `8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc`. Os remotes `drive` (`drive.file`) e `crypt` foram preparados em `C:\ics\secrets\rclone.conf`; OAuth ainda não foi autorizado. Cópia/cryptcheck/retenção passaram apenas com backend local de teste.
+- O carregamento de `pgcrypto` falhou com o `libcrypto` 3.0.7 que estava na pasta `bin`; a cópia 3.5.9 do ZIP EDB 17.12-2, SHA-256 `520c8c6f19abb3b31fa83ec5e486e2f769eedd7593d94e60a7cda8a5bfb4df91`, carregou `pgcrypto.dll` e as quatro extensões foram criadas nos três bancos.
