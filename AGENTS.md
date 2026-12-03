@@ -46,7 +46,7 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 - Uma tarefa = um entregável num arquivo. Pesquisa → `docs/research/<tema>.md`. Código → onde a tarefa disser.
 - Toda afirmação de pesquisa leva **link da fonte e data de acesso**. Marque o que você testou vs. o que leu.
 - Não edite arquivo que outro agente está editando. Não mexa fora do escopo da tarefa.
-- Commits: só o Gerente Codex e o Maestro commitam em `main`. Buchas entregam arquivos; gerente revisa e commita.
+- Commits (desde 2026-12-03, decisão do operador): **código** (`ics/`, `scripts/`, `db/`, `tests/`) só o Maestro commita, depois de revisar. **Documentação, tarefas e revisões** (`docs/`, `tasks/`, `STATUS.md`) os dois gerentes podem commitar direto, só com os próprios arquivos (`git add <arquivo>`, nunca `-A`). Em `config/`, o gerente commita ajustes, mas **habilitar fonte nova, mudar limites de fonte ou regras de LGPD** exige OK do Maestro. Buchas não commitam.
 - Revisões vão em `docs/reviews/<tarefa>.md`, nunca editando o arquivo revisado.
 - Ao terminar, responda ao solicitante com `maestri ask "<nome de quem pediu>" "<resumo + caminho do entregável>"`.
   Inclua no relatório **tempo gasto e tokens** se sua CLI mostrar; senão escreva `tokens: indisponível`. Nunca estime e chame de medido.
