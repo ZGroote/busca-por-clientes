@@ -1646,3 +1646,28 @@ def test_39_emenda1_reinicio_entre_recortes_preserva_redacao_e_manifesto(
 def test_40_emenda1_territorio_e_classificador_nao_consumem_dominio_email():
     for path in (ROOT / "ics" / "classify.py", ROOT / "ics" / "geo" / "territorio.py"):
         assert "dominio_email" not in path.read_text(encoding="utf-8"), path
+
+
+@pytest.mark.parametrize("aprovado", [True, False], ids=["sha-aprovado", "sha-diferente"])
+def test_90_adr010_substituicao_explicita(scenario, monkeypatch, aprovado):
+    from ics.importers import cnpj
+
+    app, fetcher, storage, _, _, run = scenario
+    name, alt = "Estabelecimentos6.zip", "Estabelecimentos6-RF0819000032530.zip"
+    files = dict(_month())
+    good = files[name]
+    files[name], files[alt] = good[: len(good) // 2], good
+    fetcher.months[NOV] = files
+    monkeypatch.setitem(globals(), "REQUIRED", (*REQUIRED, alt))
+    digest = hashlib.sha256(good).hexdigest() if aprovado else "0" * 64
+    monkeypatch.setattr(cnpj, "SUBSTITUICOES", {NOV: {name: (alt, digest)}})
+    if not aprovado:
+        _must_fail(run)
+        assert _published(app) == []
+        return
+    report = run()
+    assert report["status"] == "publicado" and report["substituicoes"] == {name: alt}
+    assert fetcher.attempts[(NOV, name)] == 0 and fetcher.attempts[(NOV, alt)] == 1
+    manifest = [json.loads(data) for group, _, data in storage.writes if group == f"receita/manifesto/{NOV}"][-1]
+    item = {entry["nome"]: entry for entry in manifest["arquivos"]}[name]
+    assert item["arquivo_origem"] == alt and item["sha256"] == digest and item["url"].endswith(alt)

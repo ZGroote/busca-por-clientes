@@ -38,6 +38,12 @@ SOURCE = "receita_cnpj"
 BASE_URL = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
 LAYOUT = "receita-30-7-7"
 EXTRACTOR = "cnpj-v5"
+# ADR-010: arquivo defeituoso na origem. Substituição explícita, só destes nomes deste mês, presa ao
+# sha256 aprovado na pré-verificação. Sem regra genérica: outra anomalia para o backfill.
+SUBSTITUICOES = {"2023-08": {
+    "Estabelecimentos6.zip": ("Estabelecimentos6-RF0819000032530.zip", "6e05a9aaef5256db2c4531defc9e9cadc222dff6ad6c5bce911773a8fd16a55b"),
+    "Estabelecimentos7.zip": ("Estabelecimentos7-RF0819000032530.zip", "deab45e1d69e96a7a509ac640857808996405ec75761f407596068f10c42d508"),
+}}
 EMAIL_DOMAINS_PATH = Path(__file__).resolve().parents[2] / "config" / "email_dominios_livres.txt"
 PUBLIC_SUFFIX_LIST_PATH = EMAIL_DOMAINS_PATH.with_name("public_suffix_list.dat")
 DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
@@ -636,7 +642,8 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic, *,
     columns = 30 if establishments else 7
     removals = dict.fromkeys(REDACTED_FIELDS, 0)
 
-    upload = UploadAttempt(month, name, entry["bytes"], archive and send)
+    # O original arquivado leva o nome do arquivo realmente baixado.
+    upload = UploadAttempt(month, entry.get("arquivo_origem", name), entry["bytes"], archive and send)
 
     def counted(stream):
         for block in stream:
@@ -668,6 +675,8 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic, *,
                     raise ImportErrorCNPJ(f"{name}: CSV inválido após {read} linhas") from error
             if stream.size != entry["bytes"] or not stream.sha256:
                 raise ImportErrorCNPJ(f"{name}: tamanho do stream diverge da listagem WebDAV")
+            if "sha256_aprovado" in entry and stream.sha256 != entry["sha256_aprovado"]:
+                raise ImportErrorCNPJ(f"{name}: substituto diverge do sha256 aprovado (ADR-010)")
     return {**entry, "sha256": stream.sha256, "linhas_lidas": read,
             "linhas_mantidas": kept, "data_membro": extracted, "remocoes": removals,
             "arquivado": True if upload.ok else ("pendente" if archive else False),
@@ -727,6 +736,12 @@ def download_cache(fetcher, storage, entries, folder, month, known, sleep, traff
                    email_policy, archive=False):
     listing_key = hashlib.sha256(json_bytes(entries)).hexdigest()
     known_key = set_fingerprint(known)
+    # Depois de listing_key: os demais recortes do mês continuam válidos no cache.
+    for name, (source, digest) in SUBSTITUICOES.get(report["mes"], {}).items():
+        if source not in entries:
+            raise ImportErrorCNPJ(f"{name}: substituto {source} ausente da listagem")
+        entries[name] = {**entries[source], "nome": name, "arquivo_origem": source, "sha256_aprovado": digest}
+        report.setdefault("substituicoes", {})[name] = source
     email_domains_key = [set_fingerprint(rules) for rules in email_policy]
     basics = set()
     selected = {}
@@ -1125,7 +1140,7 @@ def store_recortes(storage, selected, entries, month, reference, *, archive=Fals
 
 def enviar_pendente(fetcher, month, item, sleep):
     while True:
-        upload = UploadAttempt(month, item["nome"], item["bytes"], True)
+        upload = UploadAttempt(month, item.get("arquivo_origem", item["nome"]), item["bytes"], True)
         try:
             with upload, fetcher.fetch_stream(SOURCE, item["url"]) as stream:
                 for block in stream:
