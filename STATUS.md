@@ -6,7 +6,7 @@
 | ID | Tarefa | Dono | Estado | Entregável |
 |---|---|---|---|---|
 | F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | **feito** (verificado pelo Maestro: PostGIS 3.6.2, isolamento, 127.0.0.1, tarefas agendadas) | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
-| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, migrações, rclone, RECOVERY) | Gerente Codex | pausado: OAuth do operador | idem + `db/migrations/` |
+| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, migrações, rclone, RECOVERY) | Gerente Codex | **feito** — backup cifrado no Drive (OAuth próprio), restore remoto ok | idem + `db/migrations/` |
 | F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em correção (F0-07b) | `docs/research/cnpj-receita.md` |
 | F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em correção (F0-07b) | `docs/research/fontes.md` |
 | F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
@@ -19,7 +19,8 @@
 | F1-06a | Núcleo temporal bitemporal (ADR-009 rev.3) | Gerente Claude + T1/T2 | **feito** (23 testes, 42 mutações) |
 | F1-06b | Fila, telemetria, catálogo PG, trigram | Gerente Codex | após F0-01b | `db/migrations/` |
 | F1-07 | Importador CNPJ São Carlos (ADR-010) | Gerente Claude + T1/T2 | **feito** — DEV 2026-11: 121.313 estab. (48.251 ativos) |
-| F1-07b | Saneamento de nomes, validação 3 meses, replay sem rede, arquivamento nacional, backfill 43 meses | Gerente Claude + T1/T2 | em execução (passo B1) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
+| F1-07b/c | Saneamento, R12 precedência por publicação, replay sem rede, arquivamento nacional | Gerente Claude + T1/T2 | **feito** |
+| F1-07d | Backfill 43 meses (2023-05→2026-11) em DEV + originais no COLD | Gerente Claude + T1/T2 | em execução (≥8 dias; relatório a cada 10 meses) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
 | F0-08 | Layout oficial do CNPJ | Bucha Antigravity → rev. Gerente Claude | **aceito c/ ressalvas** (parser desbloqueado; PDF sem tipo/tamanho) | `docs/research/cnpj-layout.md` |
 | F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | **feito** | `ics/usage.py` |
 | F1-04 | Adaptadores de provedor (ADR-007) | Bucha Codex T2 → rev. Gerente Claude | **feito** — antigravity desabilitado no OPS (emenda 1) | `ics/providers/` |

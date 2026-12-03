@@ -8,3 +8,5 @@ data/
 uv.lock.bak
 .tmp.driveupload/
 .tmp.drivedownload/
+*oauth*.txt
+icssecrets*
