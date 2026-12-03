@@ -13,3 +13,8 @@ Migrações SQL em db/migrations/, aplicadas nos 3 bancos, testadas em banco vaz
 - `unaccent` + `pg_trgm` com índice trigram em razão social/nome fantasia (deduplicação depois).
 Grants: `<amb>_owner` dono; `<amb>_app` só DML. Testes: migração do zero nos 3 bancos; PostgresCatalog passando os mesmos testes do catálogo SQLite (parametrize); fila com 2 workers concorrentes não pega a mesma tarefa; lease expirada volta.
 Não commite. Reporte ao Maestro.
+
+## Divisão de donos (Maestro)
+- **F1-06a → Gerente Claude** (executores Codex T1/T2; revisão cruzada). Migrações numeradas `0100_*`–`0199_*`.
+- **F1-06b → Gerente Codex**, depois da F0-01b. Migrações `0200_*`–`0299_*`.
+- O executor de migrações (`scripts/infra/migrate.ps1` + `schema_migrations`, faixa `0000_*`) é da F0-01b/Gerente Codex. F1-06a usa o executor dele; se ainda não estiver pronto, desenvolva contra um banco descartável no cluster LAB+DEV (`ics_dev`), aplicando os .sql com psql na ordem, e integre quando o executor sair. Não editem os arquivos um do outro.
