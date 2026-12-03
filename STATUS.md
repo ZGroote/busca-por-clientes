@@ -17,7 +17,7 @@ Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
 Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
 
 ## Pendências com o operador
-- Backup remoto: Google Drive decidido (ADR-003); falta o login OAuth do operador quando o Gerente Codex chegar no item 8 de F0-01b.
+- Backup remoto: Google Drive para Desktop instalado pelo operador (G:). Falta: operador guardar a senha do crypt fora do PC quando F0-01b gerar.
 - LGPD: guardar ou não telefone/e-mail/nome de MEI e sócios — decidir após F0-02.
 
 ## Riscos abertos

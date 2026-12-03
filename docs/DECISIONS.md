@@ -26,9 +26,10 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Semanal: teste de restauração em banco descartável, comparando **contagem de linhas** das tabelas com a origem. Falha = incidente.
 - Alerta se o último backup bom tiver > 26 h (PC desligado às 03:00 não pode passar em silêncio): checagem no logon.
 - Limiar de disco: C: livre < 5 GB → importações e downloads param; < 2 GB → backup local para e alerta.
-**Destino fora do C: (decisão do operador, 2026-12-03): Google Drive pessoal do operador**, via `rclone` (binário portátil, open source) em `C:\ics\bin`:
-- Escopo OAuth `drive.file`: o rclone só enxerga os arquivos que ele mesmo criou, nada mais do Drive.
-- Remoto `crypt` por cima: dumps e evidências são **criptografados antes de sair da máquina** (há dados de MEI/sócios — LGPD). Senha do crypt gerada localmente; o operador guarda uma cópia fora do PC — sem ela o backup remoto é inútil.
+**Destino fora do C: (decisão do operador, 2026-12-03): Google Drive pessoal do operador.** O operador instalou o Google Drive para Desktop (unidade `G:`, modo streaming). Sem OAuth extra:
+- Pasta destino configurável (`ICS_REMOTE_BACKUP_DIR`, ex.: `G:\Meu Drive\ics-backups`). O app do Drive cuida do upload e de retentativas.
+- `rclone` (binário portátil, open source, `C:\ics\bin`) com remoto `crypt` apontando para essa pasta local: dumps e evidências são **criptografados antes de chegar ao Drive** (há dados de MEI/sócios — LGPD). Senha do crypt gerada localmente; o operador guarda uma cópia fora do PC — sem ela o backup remoto é inútil.
+- O streaming do Drive usa cache no C: até concluir o upload: copiar só depois de checar o limiar de disco.
 - `rclone copy` (nunca `sync`): apagar algo local não apaga o remoto. Retenção remota própria (30 diários + 12 mensais).
 - Upload falhou ou Drive fora do ar → alerta, operação local segue (ADR-001).
 - `rclone.conf` e senha do crypt ficam em `C:\ics\secrets\`, fora do repo.
