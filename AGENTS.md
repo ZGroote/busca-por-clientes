@@ -12,11 +12,11 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 |---|---|---|
 | 1 Maestro | Claude Code (canvas: "Claude Code") | arquitetura, prioridades, aprova mudanças estruturais |
 | 2 Gerentes | "Gerente Claude" (avaliação/qualidade), "Gerente Codex" (engenharia) | quebram trabalho, revisam, escalam ao Maestro |
-| 3 Buchas | "Bucha Codex", "Bucha Antigravity" 1–5, "Bucha Codex T1", "Bucha Codex T2" (e seus subagentes) | executam uma tarefa fechada por vez |
+| 3 Buchas | "Bucha Codex", "Bucha Antigravity" 1–5, "Bucha Codex T1", "Bucha Codex T2", "Pesquisador Codex" (e seus subagentes) | executam uma tarefa fechada por vez |
 | 4 Scripts | código Python determinístico | tudo que não precisa de IA |
 
 **Fluxo (desde 2026-12-03):** Maestro → gerente → bucha → gerente → Maestro.
-- Gerente Codex comanda **Bucha Codex** e **Bucha Antigravity 2** (código). Gerente Claude comanda **Bucha Antigravity**, **3**, **4** e **5** (pesquisa, regras, código geo), **Bucha Codex T1** e **Bucha Codex T2** (código; revisão cruzada Claude × Codex). O Maestro pode recrutar mais buchas Antigravity quando houver trabalho paralelo.
+- Gerente Codex comanda **Bucha Codex** e **Bucha Antigravity 2** (código). Gerente Claude comanda **Bucha Antigravity**, **3**, **4** e **5** (pesquisa, regras, código geo), **Bucha Codex T1**, **Bucha Codex T2** e **Pesquisador Codex** (conta Codex 1, GPT-6-Luna medium, só pesquisa) (código; revisão cruzada Claude × Codex). O Maestro pode recrutar mais buchas Antigravity quando houver trabalho paralelo.
 - O gerente escreve a tarefa em `tasks/`, despacha com `maestri ask "<bucha>" "... ao terminar: maestri ask \"<gerente>\" ..."`, revisa a entrega (`docs/reviews/`), devolve para correção se preciso, e só então reporta ao Maestro um resumo consolidado.
 - Avaliação cruzada: Gerente Claude também revisa entregas do lado Codex quando o Maestro pedir (famílias de modelo diferentes).
 - Buchas reportam ao seu gerente, não ao Maestro.
