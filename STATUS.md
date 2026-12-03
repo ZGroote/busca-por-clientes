@@ -12,9 +12,12 @@
 | F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
 | F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
 | F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | **feito** → ADR-007 | `docs/research/provedores.md` |
-| F0-07 | Revisão de F0-02/03 (14 correções devolvidas) | Gerente Claude | aguardando bucha | `docs/reviews/F0-07-fontes.md` |
-| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Codex | em execução | `ics/fetch.py`, `tests/test_fetch.py` |
-| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Codex | em execução | `ics/storage.py`, `tests/test_storage.py` |
+| F0-07 | Revisão de F0-02/03 | Gerente Claude | **aceito com ressalvas** (CNEFE p/ geo; Nominatim/Overpass públicos não; CNPJ alfanumérico = texto) | `docs/reviews/F0-07-fontes.md` |
+| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Codex | entregue, aguardando revisão | `ics/fetch.py`, `tests/test_fetch.py` |
+| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Codex | entregue, aguardando revisão | `ics/storage.py`, `tests/test_storage.py` |
+| F0-08 | Layout oficial do CNPJ (bloqueia parser) | Bucha Antigravity → rev. Gerente Claude | em execução | `docs/research/cnpj-layout.md` |
+| F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | em execução | `ics/usage.py` |
+| F1-04 | Adaptadores de provedor (ADR-007) | Bucha Codex T2 → rev. Gerente Claude | em execução | `ics/providers/` |
 
 Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
 Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
