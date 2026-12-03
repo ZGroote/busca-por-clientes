@@ -13,8 +13,11 @@
 | F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
 | F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | **feito** → ADR-007 | `docs/research/provedores.md` |
 | F0-07 | Revisão de F0-02/03 | Gerente Claude | **aceito com ressalvas** (CNEFE p/ geo; Nominatim/Overpass públicos não; CNPJ alfanumérico = texto) | `docs/reviews/F0-07-fontes.md` |
-| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Claude (realocado) | em revisão | `ics/fetch.py`, `tests/test_fetch.py` |
-| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Claude (realocado) | em revisão | `ics/storage.py`, `tests/test_storage.py` |
+| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Claude | **feito** (ressalvas viram F1-05) | `ics/fetch.py`, `tests/test_fetch.py` |
+| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Claude | **feito** — COLD não ligado até teste rclone real |
+| F1-05 | Integração fetch+storage, streaming, allowed_hosts, reativação | Gerente Claude + T1/T2 | em execução | `ics/fetch.py`, `ics/storage.py` |
+| F1-06 | Schema v1 (proveniência, establishment, fila, telemetria, catálogo PG) | Gerente Codex | após F0-01b item 7 | `db/migrations/` |
+| F1-07 | Importador CNPJ São Carlos (streaming, recorte, ADR-008) | — | aguardando F1-05 + F1-06 | — | `ics/storage.py`, `tests/test_storage.py` |
 | F0-08 | Layout oficial do CNPJ | Bucha Antigravity → rev. Gerente Claude | **aceito c/ ressalvas** (parser desbloqueado; PDF sem tipo/tamanho) | `docs/research/cnpj-layout.md` |
 | F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | **feito** | `ics/usage.py` |
 | F1-04 | Adaptadores de provedor (ADR-007) | Bucha Codex T2 → rev. Gerente Claude | **feito** — antigravity desabilitado no OPS (emenda 1) | `ics/providers/` |
@@ -24,7 +27,7 @@ Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, perm
 
 ## Pendências com o operador
 - Backup remoto: Google Drive para Desktop instalado pelo operador (G:). Falta: operador guardar a senha do crypt fora do PC quando F0-01b gerar.
-- LGPD: guardar ou não telefone/e-mail/nome de MEI e sócios — decidir após F0-02.
+- LGPD: padrão definido na ADR-008 (sem sócios/e-mail/telefone); operador pode revisar.
 
 ## Riscos abertos
 - Disco C: ~20 GB livres (limiares na ADR-003).
