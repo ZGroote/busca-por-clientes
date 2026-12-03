@@ -14,3 +14,5 @@ Ressalvas:
 
 ## Execução
 Blocos: 2023-05..2024-02, 2024-03..2024-12, 2025-01..2025-10, 2025-11..2026-08, 2026-09..2026-11. Retomada: `C:\ics\state\import\dev\b4-retomar.txt`.
+
+Primeiro mês (2023-05): publicado; 2.795 s; 5,45 GB baixados e 5,45 GB enviados; 21/21 originais `ok`; envio efetivo 2,56 MB/s (749 s bloqueado no envio); banco 704 MiB; HOT 29 MB. Recortes antigos de 2023-05: 6 removidos (15 idênticos ao novo), registrados em `C:\ics\evidence\dev\audit.jsonl`.
