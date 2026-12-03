@@ -1,0 +1,10 @@
+# F1-07b — Decisões do Maestro para o backfill (dono: Gerente Claude; executores T1/T2)
+**(A) Sanear nomes — aprovado.** Antes de gravar em disco ou banco, remover de razão social e nome fantasia: e-mails e sequências de 11+ dígitos (CPF/telefone, com ou sem pontuação). Substituir por marcador fixo e registrar a remoção (ausência tipada `removido`, ADR-009 R7). Teste com casos reais anonimizados.
+**(B) Ordem do backfill — baixar uma vez só:**
+1. Zerar o `ics_dev` (só DEV; drop dos objetos não-extensão + `migrate.ps1 -Env dev`, igual ao procedimento que o Gerente Codex usou). Rodar **2023-05, 2023-06, 2023-07** em DEV. Validar: deltas mês a mês (observações novas por mês, não 1,8 M de novo), aparecimentos, sumiços, mudança de município (R8), tempo e tamanho por mês. Reporte e pare.
+2. Implementar `--from-recorte`: reimporta a partir dos recortes já guardados pelo StorageManager, **sem rede** (para promover a OPS sem baixar 267 GB de novo).
+3. Implementar `--arquivar-originais` (desligado por padrão): durante o streaming, enviar o arquivo nacional ao COLD via `rclone rcat` em paralelo ao filtro — sem gravar o zip no disco (ADR-010 item 3). Só usar depois de o Drive real ter passado no teste (OAuth do operador pendente).
+4. O backfill completo (43 meses) roda **uma vez**, em DEV, com `--arquivar-originais` se o COLD estiver ligado até lá; depois `--from-recorte` para OPS, só com meu OK.
+**(C) Disco — causa achada e corrigida em parte.** Os testes deixavam clusters Postgres temporários em %TEMP% (~0,6 GB cada, 97 pastas, 11,9 GB — apaguei). **Corrija os fixtures** para remover o cluster e o diretório no teardown (inclusive em falha) e acrescente um teste que confira que nada fica. O importador consulta `StorageManager.should_pause()`/limiar de disco antes de cada arquivo e pausa com retomada.
+**(D) `estado_em` da cidade inteira em 245 s — aceito para a V1** (uso em lote). Registre em docs/reviews; otimização (ex.: estado materializado por snapshot) só quando o painel precisar.
+Consolidado ao Maestro após o passo B1.
