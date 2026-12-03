@@ -16,7 +16,7 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Cluster **OPS** sozinho (porta 5433): banco `ics_ops`. Cluster **LAB+DEV** (porta 5434): `ics_lab`, `ics_dev`. Sem `CONNECT` cruzado.
 - Por banco, duas roles: `<amb>_owner` (dona do schema, roda migrações) e `<amb>_app` (só DML, usada pelos workers). Ninguém roda a aplicação como superusuário.
 - Binários portáteis em `C:\ics\pgsql`, dados em `C:\ics\data\{ops,labdev}`, só `127.0.0.1`. Clusters sobem no logon do usuário (tarefa agendada), sem serviço Windows.
-- Evidências brutas fora do banco: `C:\ics\evidence\{lab,dev,ops}\` por sha256; banco guarda metadados + hash.
+- Evidências brutas fora do banco, por sha256 — camadas HOT/COLD definidas na ADR-006.
 - Filas: tabela Postgres + `FOR UPDATE SKIP LOCKED` + lease com expiração (tarefa presa volta à fila). Implementar só na Fase 1.
 **Risco aceito na V1.** Todos os agentes rodam no mesmo usuário Windows, então o isolamento é de banco/credencial, não de SO: um agente poderia ler `.env.ops`. Mitigação: regra 11 do AGENTS. Usuário Windows separado para OPS fica para quando houver investigador de IA autônomo (exige aprovação do operador).
 
@@ -43,3 +43,29 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 **Contexto.** §24.
 **Decisão.** Um módulo Python `ics/fetch.py` (um arquivo, não um serviço): config por fonte (limites/min/hora/dia, timeout, intervalo mínimo), respeita `Retry-After`, backoff com jitter, suspende a fonte em CAPTCHA/403/429 repetido, conta bytes e requisições (tráfego para telemetria), grava cada resposta como evidência. Nenhum código chama `requests/httpx` direto.
 **Consequência.** Pronto antes do 1º importador. Circuit breaker sofisticado, filas por fonte: depois, se a medição pedir.
+
+## ADR-006 — Armazenamento em camadas: HOT local, COLD no Drive (2026-12-03, decisão do operador; substitui o trecho de evidências da ADR-002/003)
+**Contexto.** C: tem ~20 GB livres (medido 2026-12-03); operador tem 5 TB no Google Drive. Drive passa a ser armazenamento principal de longo prazo, não só backup.
+**Decisão.**
+- **HOT (local, `C:\ics`):** bancos Postgres (mínimos), índices, filas, investigações em andamento, cache LRU, temporários, catálogo de objetos remotos. Nunca arquivo ativo de banco no Drive/G:.
+- **COLD (Drive, via rclone `drive.file` + `crypt` — tudo cifrado):** evidências brutas, HTML, screenshots, investigações históricas, relatórios, recortes de bases públicas, Parquet, telemetria histórica, backups.
+- **Storage Manager** = módulo Python `ics/storage.py` + CLI (não é serviço):
+  - Orçamento local configurável em `.env.storage` (padrão inicial: total ICS ≤ 6 GB — banco ≤ 3, cache ≤ 2, temp ≤ 1; e nunca deixar C: < 5 GB livres). Revisar após medir o piloto.
+  - Objetos endereçados por sha256 (dedup). Pequenos arquivos **não** sobem soltos: são agrupados em **pacotes** ZIP (compressão por entrada, acesso aleatório) por `cidade/categoria/período/lote`, alvo ~256 MB por pacote.
+  - Catálogo no Postgres: `storage_object(sha256, tamanho, pacote, local|cold|ambos, verificado_em, reproduzivel bool)` e `storage_pack(id, caminho_remoto, sha256, tamanho, enviado_em, verificado_em)`.
+  - Upload incremental e retomável (rclone copy é idempotente; pacote só é "enviado" após `cryptcheck`/hash conferir). **Exclusão local só depois de verificado no remoto.**
+  - Recuperação sob demanda: baixa o pacote para o cache; cache com despejo LRU pelo orçamento.
+  - Monitoramento: uso local por camada, cota do Drive (`rclone about`), falhas de envio, fila de envio, bytes sem redundância. Orçamento estourado → suspende coleta/importação (não apaga nada sem verificação).
+- **Bases públicas nacionais:** nunca guardar a base inteira localmente. Processar em streaming e filtrar território; guardar só o recorte + hash/URL do arquivo de origem (reproduzível).
+- **Arquivo ≠ backup.** Objeto só no Drive tem **uma** cópia. Dados reproduzíveis (bases públicas, derivados) aceitam cópia única. Dados **irreproduzíveis** (evidência bruta, histórico de investigação, telemetria) só no Drive = **risco registrado**: sem 2ª cópia independente a R$ 0 hoje. Mitigação: pacotes write-once (automação nunca apaga do COLD), lixeira/versões do Drive, KPI "bytes irreproduzíveis sem redundância". Segunda cópia (ex.: HD externo) fica como decisão futura do operador.
+- **KPI:** armazenamento por estabelecimento validado (HOT e COLD separados) entra junto com tokens, CPU, GPU e RAM (§22, CEV).
+
+## ADR-007 — Automação autorizada e adaptadores por provedor (2026-12-03, decisão do operador)
+**Contexto.** F0-06 encontrou incerteza contratual na automação de Claude/Codex por assinatura. Operador autorizou execução autônoma e coordenação via Maestri, ciente dos riscos (cota, suspensão), mantendo a hierarquia.
+**Decisão.**
+- Coordenação de desenvolvimento via Maestri: **autorizada**. Não pedir aprovação de novo para o que já está autorizado.
+- Pipeline operacional (OPS) chama IA só por **adaptadores independentes** `ics/providers/<nome>.py` com interface única (`run(task) -> result + usage`), modelo **sempre explícito**, limites por execução (tokens, tempo, tentativas) e registro de uso.
+- Estado inicial dos adaptadores no OPS: `local` (Ollama/afins, quando houver) **habilitado**; `antigravity` headless (`agy -p`, permitido pelos termos — F0-06) **habilitado**; `claude` e `codex` por assinatura **desabilitados** (autorização não estabelecida — incerteza registrada em `docs/research/provedores.md`). Habilitar exige evidência de permissão ou API key (que custa — fora do orçamento).
+- Provedor indisponível → tarefas ficam na fila persistente; componentes determinísticos seguem.
+- Proibido: evasão de bloqueio/limite, troca de conta para fugir de cota, modelo implícito.
+- Obrigatórios mantidos: R$ 0, controle determinístico de consumo, isolamento LAB/DEV/OPS, credenciais protegidas, integridade, telemetria integral, limites de execução, registro de incidentes (`docs/INCIDENTS.md`).

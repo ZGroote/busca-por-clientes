@@ -4,3 +4,5 @@ __pycache__/
 .venv/
 *.dump
 data/
+.pytest_cache/
+uv.lock.bak
