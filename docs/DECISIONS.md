@@ -69,3 +69,7 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Provedor indisponível → tarefas ficam na fila persistente; componentes determinísticos seguem.
 - Proibido: evasão de bloqueio/limite, troca de conta para fugir de cota, modelo implícito.
 - Obrigatórios mantidos: R$ 0, controle determinístico de consumo, isolamento LAB/DEV/OPS, credenciais protegidas, integridade, telemetria integral, limites de execução, registro de incidentes (`docs/INCIDENTS.md`).
+- **Emenda 1 (2026-12-03, achado de F1-04, testado com isca):** `agy` lê arquivos fora do diretório de trabalho mesmo com `--sandbox`, cwd vazio e `--settings` restritivo. Com conteúdo externo (site malicioso → prompt injection) ele poderia ler `C:\ics\secrets`. Portanto:
+  - adaptador `antigravity` **desabilitado** no OPS (`config/providers.toml`); reabilitar só com isolamento real (usuário Windows sem acesso a `C:\ics\secrets` e aos dados — exige ação do operador).
+  - **Regra de arquitetura:** IA que lê conteúdo externo roda **sem ferramentas** (texto entra, JSON sai) — busca, leitura de disco e rede são sempre do código determinístico (`fetch.py`). Candidato: modelo local sem ferramentas.
+  - O mesmo risco vale para agentes de desenvolvimento que navegam na web (buchas Antigravity, Claude, Codex) — risco aceito na fase de desenvolvimento pelo ADR-002; mitigação: segredos de valor baixo (Postgres só em 127.0.0.1) e o `rclone.conf` com escopo `drive.file`.

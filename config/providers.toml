@@ -1,0 +1,22 @@
+[providers.antigravity]
+# ADR-007 emenda 1: agy lê arquivos fora do cwd mesmo com --sandbox (testado em F1-04).
+# Desabilitado no OPS até haver isolamento por usuário Windows. Não usar com conteúdo externo.
+enabled = false
+
+[providers.claude]
+enabled = false
+
+[providers.codex]
+enabled = false
+
+[roles.triagem]
+provider = "antigravity"
+model = "gemini-4-hydrogen-low"
+max_seconds = 60
+max_output_tokens = 1024
+
+[roles.investigador]
+provider = "antigravity"
+model = "gemini-4-hydrogen-low"
+max_seconds = 120
+max_output_tokens = 4096
