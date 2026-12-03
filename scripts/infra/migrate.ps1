@@ -10,6 +10,15 @@ $migrationsDir = Join-Path $PSScriptRoot '..\..\db\migrations'
 $migrations = @(Get-ChildItem -LiteralPath $migrationsDir -File -Filter '*.sql' | Sort-Object Name)
 if (!$migrations.Count) { throw "Nenhuma migração SQL encontrada em $migrationsDir." }
 
+function Assert-NoMojibake([string]$Body, [string]$Name, [string]$Sha256) {
+    # 0200 já está aplicada: só seu hash histórico exato pode manter o defeito.
+    if ($Name -ceq '0200_storage_queue_telemetry.sql' -and
+        $Sha256 -ceq '737ede22314b8e0b966f8eadf0c0dd5dd669275e0ba1a1d754cb9e9fab55ebd9') { return }
+    if ($Body -match '(?:\u00C3[\u0080-\u00BF]|\u00C2[\u0080-\u00BF]|\u00E2\u20AC[\u2000-\u2122])') {
+        throw "Sequência de mojibake em ${Name}."
+    }
+}
+
 # Migrações versionadas são transacionais e usam SQL puro. Uma operação não
 # transacional futura exige um procedimento de infra separado, revisado pelo
 # gerente e executado explicitamente, com verificação e registro próprios.
@@ -73,10 +82,11 @@ foreach ($file in $migrations) {
     if ($body.StartsWith([string][char]0xFEFF, [StringComparison]::Ordinal)) { $body = $body.Substring(1) }
     $body = $body.Replace("`r`n", "`n").Replace("`r", "`n")
     $name = $file.Name
-    Assert-TransactionalSql $body $name
     $hasher = [Security.Cryptography.SHA256]::Create()
     try { $hash = [BitConverter]::ToString($hasher.ComputeHash($utf8.GetBytes($body))).Replace('-', '').ToLowerInvariant() }
     finally { $hasher.Dispose() }
+    Assert-NoMojibake $body $name $hash
+    Assert-TransactionalSql $body $name
 
     $checks.Add(@"
 DO $guard
