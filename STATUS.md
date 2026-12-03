@@ -9,7 +9,7 @@
 | F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, evidências, migrações) | Gerente Codex | aguardando F0-01 | idem + `db/migrations/` |
 | F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em execução | `docs/research/cnpj-receita.md` |
 | F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em execução | `docs/research/fontes.md` |
-| F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | em execução | `docs/research/kit-telemetria.md` |
+| F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
 | F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
 | F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | em execução | `docs/research/provedores.md` |
 
