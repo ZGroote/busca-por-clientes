@@ -20,20 +20,19 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Filas: tabela Postgres + `FOR UPDATE SKIP LOCKED` + lease com expiração (tarefa presa volta à fila). Implementar só na Fase 1.
 **Risco aceito na V1.** Todos os agentes rodam no mesmo usuário Windows, então o isolamento é de banco/credencial, não de SO: um agente poderia ler `.env.ops`. Mitigação: regra 11 do AGENTS. Usuário Windows separado para OPS fica para quando houver investigador de IA autônomo (exige aprovação do operador).
 
-## ADR-003 — Backups (2026-12-03, emendada após F0-05)
+## ADR-003 — Backups e recuperação (2026-12-03, reescrita com requisitos do operador)
+**Contexto.** Operador disponibiliza 5 TB no Google Drive (já contratado, custo adicional zero) para backup/arquivo. Drive **nunca** é banco operacional; OPS fica 100% local. Indisponibilidade do Drive não pode parar nada.
 **Decisão.**
-- Diário: `pg_dump -Fc` por banco + `pg_dumpall --globals-only` por cluster + espelho incremental de `C:\ics\evidence\` → `C:\ics\backups\`. Retenção 7 diários + 4 semanais.
-- Semanal: teste de restauração em banco descartável, comparando **contagem de linhas** das tabelas com a origem. Falha = incidente.
-- Alerta se o último backup bom tiver > 26 h (PC desligado às 03:00 não pode passar em silêncio): checagem no logon.
-- Limiar de disco: C: livre < 5 GB → importações e downloads param; < 2 GB → backup local para e alerta.
-**Destino fora do C: (decisão do operador, 2026-12-03): Google Drive pessoal do operador.** O operador instalou o Google Drive para Desktop (unidade `G:`, modo streaming). Sem OAuth extra:
-- Pasta destino configurável (`ICS_REMOTE_BACKUP_DIR`, ex.: `G:\Meu Drive\ics-backups`). O app do Drive cuida do upload e de retentativas.
-- `rclone` (binário portátil, open source, `C:\ics\bin`) com remoto `crypt` apontando para essa pasta local: dumps e evidências são **criptografados antes de chegar ao Drive** (há dados de MEI/sócios — LGPD). Senha do crypt gerada localmente; o operador guarda uma cópia fora do PC — sem ela o backup remoto é inútil.
-- O streaming do Drive usa cache no C: até concluir o upload: copiar só depois de checar o limiar de disco.
-- `rclone copy` (nunca `sync`): apagar algo local não apaga o remoto. Retenção remota própria (30 diários + 12 mensais).
-- Upload falhou ou Drive fora do ar → alerta, operação local segue (ADR-001).
-- `rclone.conf` e senha do crypt ficam em `C:\ics\secrets\`, fora do repo.
-- Teste de restauração mensal **a partir do Drive** (baixa, decifra, restaura em banco descartável).
+- **Banco:** só `pg_dump -Fc` (comprimido, consistente) por banco + `pg_dumpall --globals-only` por cluster. **Nunca** copiar/sincronizar `C:\ics\data` com Postgres rodando.
+- **Evidências:** já são endereçadas por sha256 (ADR-002) → deduplicação natural e backup incremental (só sobe hash novo). Gravadas comprimidas (`.gz`) pelo `fetch.py`. Só se guarda o que a licença da fonte permite (ADR-005/`docs/research/fontes.md`); dado pessoal segue a decisão LGPD pendente.
+- **Checksums:** cada dump ganha `.sha256`; manifesto diário lista arquivos + hashes.
+- **Cópia local independente** em `C:\ics\backups\` (sempre, antes de qualquer envio). Retenção local curta por causa do disco.
+- **Cópia remota:** `rclone` (portátil, open source) direto na API do Drive — escopo OAuth `drive.file` (só enxerga o que ele criou) + remoto `crypt` por cima (**criptografado antes de sair da máquina**). `rclone copy`, nunca `sync`. Motivo de não usar a unidade G: do Drive para Desktop: ela mostra o arquivo antes do upload terminar (não detecta falha) e faz cache no C:. O app pode continuar instalado para o operador navegar.
+- **Retenção configurável** em `.env.backup`: padrão local 3 diários + 2 semanais; remoto 30 diários + 12 mensais + 1 anual.
+- **Verificação:** após cada envio `rclone cryptcheck` (compara hashes local×remoto). Semanal: restore-test local comparando contagem de linhas. Mensal: restore-test **a partir do Drive** em pasta/banco descartável.
+- **Monitoramento** (`stats.ps1` → JSON): tamanho de bancos/evidências/backups, espaço livre C:, uso do Drive (`rclone about`), último envio ok, falhas de envio. Alerta: último backup local bom > 26 h, último envio remoto bom > 48 h, C: < 2 GB (backup local para), C: < 5 GB (importação para). Drive fora → alerta, operação segue.
+- **Recuperação total em outro computador** (`docs/RECOVERY.md`): clonar repo → `setup.ps1` → configurar rclone (login + senha do crypt guardada pelo operador) → baixar → verificar sha256 → restaurar globals e dumps → evidências. Ensaio completo uma vez antes do piloto, em diretório e portas separados.
+**Segredos.** Senha do crypt e `rclone.conf` em `C:\ics\secrets\` (fora do repo). Operador guarda cópia da senha do crypt fora do PC — sem ela não há recuperação. `.env.*` são regeneráveis pelo `setup.ps1`.
 
 ## ADR-004 — Proveniência por registro (2026-12-03)
 **Contexto.** §9/§25/§31: importar sem proveniência obriga reimportar.
