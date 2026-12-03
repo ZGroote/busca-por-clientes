@@ -18,7 +18,8 @@
 | F1-05 | Integração fetch+storage, streaming, allowed_hosts, reativação | Gerente Claude + T1/T2 | **feito** (rclone crypt validado em pasta local; Drive real pendente OAuth) | `ics/fetch.py`, `ics/storage.py` |
 | F1-06a | Núcleo temporal bitemporal (ADR-009 rev.3) | Gerente Claude + T1/T2 | **feito** (23 testes, 42 mutações) |
 | F1-06b | Fila, telemetria, catálogo PG, trigram | Gerente Codex | após F0-01b | `db/migrations/` |
-| F1-07 | Importador CNPJ São Carlos + backfill 43 meses (ADR-010) | Gerente Claude + T1/T2 | em execução (1º: só 2026-11 em DEV) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
+| F1-07 | Importador CNPJ São Carlos (ADR-010) | Gerente Claude + T1/T2 | **feito** — DEV 2026-11: 121.313 estab. (48.251 ativos) |
+| F1-07b | Saneamento de nomes, validação 3 meses, replay sem rede, arquivamento nacional, backfill 43 meses | Gerente Claude + T1/T2 | em execução (passo B1) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
 | F0-08 | Layout oficial do CNPJ | Bucha Antigravity → rev. Gerente Claude | **aceito c/ ressalvas** (parser desbloqueado; PDF sem tipo/tamanho) | `docs/research/cnpj-layout.md` |
 | F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | **feito** | `ics/usage.py` |
 | F1-04 | Adaptadores de provedor (ADR-007) | Bucha Codex T2 → rev. Gerente Claude | **feito** — antigravity desabilitado no OPS (emenda 1) | `ics/providers/` |
