@@ -82,3 +82,17 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Registros de MEI/empresário individual marcados `pessoa_natural_relacionada = true` (razão social contém nome de pessoa): não aparecem em relatórios públicos/painel compartilhado sem revisão.
 - Recorte bruto de São Carlos (linhas filtradas da Receita) vai ao COLD cifrado; o HOT guarda só os campos acima.
 **Consequência.** Reverter (importar e-mail/telefone/sócios) exige nova ADR com finalidade declarada.
+
+## ADR-009 — Modelo temporal: observações imutáveis (2026-12-03, pedido do operador; detalha a ADR-004)
+**Contexto.** Daqui a anos queremos reconstruir o estado aproximado da economia comercial de uma cidade em qualquer data: endereço, categoria, aberturas/encerramentos, matriz/filiais, tecnologias, localização, oferta, com origem e confiança. Histórico não se recupera retroativamente.
+**Decisão.**
+- **Identidade estável** em `establishment`: `cnpj` (texto, alfanumérico), `cnpj_basico`, `cnpj_ordem`, `matriz_filial`. Relação matriz↔filiais sai de `cnpj_basico` (não precisa tabela própria). Nada mutável mora aqui.
+- **Todo atributo mutável é uma observação** em `observation`, **append-only**: `id, cnpj, atributo, valor jsonb, valido_em` (data a que a fonte se refere — ex.: mês do snapshot da Receita, data do evento cadastral), `observado_em` (quando coletamos), `ingestion_run_id, evidence_sha256, estado` (7 estados), `confianca, protocolo_versao, extrator_versao`.
+  - Grava só quando o valor **muda** em relação à última observação daquele atributo na mesma fonte (evita 1 linha/mês/atributo sem mudança).
+  - `UPDATE`/`DELETE` revogados da role `_app` e bloqueados por trigger. Correção = nova observação que referencia a anterior (`corrige_id`).
+- **Presença por snapshot:** `establishment_seen(cnpj, ingestion_run_id)` registra que o registro existia naquele snapshot — permite datar desaparecimentos sem inferir encerramento (encerramento só com situação cadastral observada).
+- **Snapshots brutos** de cada importação (recorte do território) vão ao COLD cifrado: qualquer ponto do histórico pode ser reprocessado com extratores novos (ADR-006).
+- **Estado atual = view** (`establishment_current`, última observação por atributo). Eventos (abertura, encerramento, mudança de endereço/CNAE, adoção de tecnologia) são **consultas derivadas**, nunca a fonte primária.
+- **Tecnologia/oferta:** "abandono" exige observação positiva de ausência com protocolo que sabe detectar; não ter achado = `não localizado`, nunca "abandonou".
+- **Geolocalização** também é observação (fonte, método, precisão), não coluna sobrescrevível.
+**Consequência.** F1-06 implementa isto no lugar de `establishment_version`/`valid_from`. Consultas "como era em AAAA-MM" = última observação com `valido_em <= data`.
