@@ -3,8 +3,13 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
+import tempfile
+import time
+import uuid
+from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,10 +30,64 @@ RECEITA = "receita_cnpj"
 WEB = "site_sintetico"
 OUTRA = "fonte_sintetica"
 DIGEST = "a" * 64
+CLUSTER_PREFIX = "ics-temporal-pg-"
+
+
+def _pid_alive(pid):
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    import ctypes
+    from ctypes import wintypes
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.WaitForSingleObject.argtypes = (wintypes.HANDLE, wintypes.DWORD)
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    if not handle:
+        return ctypes.get_last_error() != 87  # ERROR_INVALID_PARAMETER: PID inexistente.
+    try:
+        return kernel.WaitForSingleObject(handle, 0) != 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _server_stopped(pg_ctl, data, env):
+    if not (data / "postmaster.pid").exists():
+        return True
+    status = subprocess.run(
+        [str(pg_ctl), "-D", str(data), "status"], env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+    )
+    return status.returncode == 3
+
+
+def _remove_stale_clusters(temp_root, pg_ctl, env):
+    for candidate in temp_root.glob(f"{CLUSTER_PREFIX}*"):
+        match = re.fullmatch(rf"{CLUSTER_PREFIX}([1-9][0-9]*)-[a-z0-9_]+", candidate.name)
+        if not match or not candidate.is_dir() or candidate.is_symlink() or candidate.is_junction():
+            continue
+        if candidate.resolve().parent != temp_root or _pid_alive(int(match[1])):
+            continue
+        data = candidate / "data"
+        if data.is_symlink() or data.is_junction():
+            continue
+        if _server_stopped(pg_ctl, data, env):
+            with suppress(FileNotFoundError):
+                shutil.rmtree(candidate)
 
 
 @pytest.fixture(scope="session")
-def cluster(tmp_path_factory):
+def cluster():
     directory = Path(os.environ.get("ICS_PG_BIN") or r"C:\ics\pgsql\bin").resolve()
     suffix = ".exe" if os.name == "nt" else ""
     tools = {name: directory / (name + suffix) for name in ("initdb", "pg_ctl", "postgres", "psql")}
@@ -40,10 +99,16 @@ def cluster(tmp_path_factory):
     )
     assert migrations, "Implementação F1-06a ainda sem migrações 0100–0199"
 
-    work = tmp_path_factory.mktemp("schema-temporal-pg")
+    env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+    temp_root = Path(tempfile.gettempdir()).resolve()
+    if os.name == "nt" and temp_root.is_relative_to(Path(r"C:\ics").resolve()):
+        pytest.fail(f"Raiz temporária de testes proibida: {temp_root}")
+    _remove_stale_clusters(temp_root, tools["pg_ctl"], env)
+    work = temp_root / f"{CLUSTER_PREFIX}{os.getpid()}-{uuid.uuid4().hex}"
+    work.mkdir()
     data = work / "data"
     log = work / "postgres.log"
-    env = {key: value for key, value in os.environ.items() if not key.startswith("PG")}
+    server = None
 
     def command(name, *args):
         output = work / f"{name}.log"
@@ -60,13 +125,6 @@ def cluster(tmp_path_factory):
                 f"{server_log}", pytrace=False,
             )
 
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        port = listener.getsockname()[1]
-    command("initdb", "-D", data, "-U", "test_admin", "-A", "trust", "--no-locale", "-E", "UTF8")
-    with (data / "postgresql.conf").open("a", encoding="ascii") as config:
-        config.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\n")
-
     def connect(dbname, user):
         return psycopg.connect(
             host="127.0.0.1", hostaddr="127.0.0.1", port=port, dbname=dbname,
@@ -74,7 +132,28 @@ def cluster(tmp_path_factory):
         )
 
     try:
-        command("pg_ctl", "-D", data, "-l", log, "-w", "start")
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        command("initdb", "-D", data, "-U", "test_admin", "-A", "trust", "--no-locale", "-E", "UTF8")
+        with (data / "postgresql.conf").open("a", encoding="ascii") as config:
+            config.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\n")
+        with log.open("ab") as output:
+            server = subprocess.Popen(
+                [str(tools["postgres"]), "-D", str(data)], cwd=work, env=env,
+                stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+            )
+        deadline = time.monotonic() + 60
+        while True:
+            if server.poll() is not None or time.monotonic() >= deadline:
+                pytest.fail(f"PostgreSQL descartável não iniciou:\n{log.read_text(errors='replace')}", pytrace=False)
+            try:
+                with connect("postgres", "test_admin") as admin:
+                    actual = admin.execute("SHOW data_directory").fetchone()["data_directory"]
+                    assert Path(actual).resolve() == data.resolve()
+                break
+            except psycopg.OperationalError:
+                time.sleep(0.1)
         with connect("postgres", "test_admin") as admin:
             admin.execute("CREATE ROLE dev_owner LOGIN NOSUPERUSER")
             admin.execute("CREATE ROLE dev_app LOGIN NOSUPERUSER")
@@ -88,8 +167,22 @@ def cluster(tmp_path_factory):
             )
         yield port, connect
     finally:
-        if (data / "postmaster.pid").exists():
-            command("pg_ctl", "-D", data, "-w", "-m", "fast", "stop")
+        try:
+            if not _server_stopped(tools["pg_ctl"], data, env):
+                try:
+                    command("pg_ctl", "-D", data, "-w", "-m", "fast", "stop")
+                except (pytest.fail.Exception, subprocess.TimeoutExpired):
+                    if not _server_stopped(tools["pg_ctl"], data, env):
+                        command("pg_ctl", "-D", data, "-w", "-m", "immediate", "stop")
+        finally:
+            if server is not None:
+                try:
+                    server.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    server.terminate()
+                    server.wait(timeout=10)
+            if work.resolve().parent == temp_root and _server_stopped(tools["pg_ctl"], data, env):
+                shutil.rmtree(work)
 
 
 @pytest.fixture

@@ -175,6 +175,7 @@ class _Fetcher:
 class _Storage:
     def __init__(self):
         self.writes = []
+        self.pause = lambda: False
 
     def put(self, data, *, group, reproducible):
         assert isinstance(data, bytes)
@@ -185,7 +186,7 @@ class _Storage:
         return {"hot_bytes": sum(len(data) for _, _, data in self.writes), "should_pause": False}
 
     def should_pause(self):
-        return False
+        return self.pause()
 
 
 @pytest.fixture
@@ -218,9 +219,10 @@ def scenario(importer, app, tmp_path, monkeypatch):
     workdir = tmp_path / "import"
     sleeps = []
 
-    def run(month=NOV):
+    def run(month=NOV, *, until=None):
+        period = ["--mes", month] if until is None else ["--desde", month, "--ate", until]
         return importer(
-            ["--env", "dev", "--mes", month], fetcher=fetcher, storage=storage,
+            ["--env", "dev", *period], fetcher=fetcher, storage=storage,
             conn=app, workdir=workdir, sleep=sleeps.append,
         )
 
@@ -282,6 +284,29 @@ def _manifest(storage):
     return stored, json.loads(stored)
 
 
+def _assert_no_sensitive_content(app, storage, workdir, report, captured, canaries):
+    blobs = [
+        json.dumps(report, default=str).encode(), captured.out.encode(), captured.err.encode(),
+    ] + [data for _, _, data in storage.writes]
+    for path in workdir.rglob("*"):
+        if path.is_file():
+            blobs.append(str(path.relative_to(workdir)).encode())
+            blobs.append(path.read_bytes())
+    for table in ("entity", "observation", "verification", "ingestion_run", "snapshot", "establishment_seen"):
+        blobs.extend(row["json"].encode() for row in app.execute(
+            sql.SQL("SELECT to_jsonb(t)::text AS json FROM {} t").format(sql.Identifier(table))
+        ))
+    for blob in blobs:
+        contents = [blob]
+        if blob.startswith(b"\x1f\x8b"):
+            contents.append(gzip.decompress(blob))
+        if blob.startswith(b"PK\x03\x04"):
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                contents.extend(archive.read(name) for name in archive.namelist())
+        for canary in canaries:
+            assert all(canary.encode() not in content for content in contents), canary
+
+
 def test_01_filtra_municipio_e_cnpj_basico_nos_tres_tipos(scenario):
     app, fetcher, storage, _, _, run = scenario
     fetcher.months[NOV] = _month(
@@ -318,26 +343,11 @@ def test_02_minimizacao_em_banco_storage_workdir_e_relatorio(scenario, capsys):
     assert len(establishments) == len(companies) == 2
     assert all(row[21:28] == [""] * 7 for row in establishments)
     assert all(row[3] == "" for row in companies)
-    reports = [json.dumps(report, default=str).encode(), capsys.readouterr().out.encode()]
     assert (workdir / NOV / "relatorio.json").is_file()
-    blobs = reports + [data for _, _, data in storage.writes]
-    for path in workdir.rglob("*"):
-        if path.is_file():
-            blobs.append(str(path.relative_to(workdir)).encode())
-            blobs.append(path.read_bytes())
-    for table in ("entity", "observation", "verification", "ingestion_run", "snapshot", "establishment_seen"):
-        blobs.extend(row["json"].encode() for row in app.execute(
-            sql.SQL("SELECT to_jsonb(t)::text AS json FROM {} t").format(sql.Identifier(table))
-        ))
-    for blob in blobs:
-        contents = [blob]
-        if blob.startswith(b"\x1f\x8b"):
-            contents.append(gzip.decompress(blob))
-        if blob.startswith(b"PK\x03\x04"):
-            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
-                contents.extend(archive.read(name) for name in archive.namelist())
-        for canary in (PHONE, EMAIL, QUALIFICATION, CPF, "700987655", "700987656"):
-            assert all(canary.encode() not in content for content in contents), canary
+    _assert_no_sensitive_content(
+        app, storage, workdir, report, capsys.readouterr(),
+        (PHONE, EMAIL, QUALIFICATION, CPF, "700987655", "700987656"),
+    )
 
 
 def test_03_atributos_e_valores_em_estado_em(scenario):
@@ -358,7 +368,7 @@ def test_03_atributos_e_valores_em_estado_em(scenario):
             "rel_pessoa_juridica": {"entity_id": company_id},
         },
         BASIC: {
-            "razao_social": "Café Econômico", "natureza_juridica": "2135", "porte": "01",
+            "razao_social": "Café Econômico [REMOVIDO]", "natureza_juridica": "2135", "porte": "01",
             "pessoa_natural_relacionada": True, "opcao_simples": True, "opcao_mei": False,
         },
     }
@@ -634,3 +644,72 @@ def test_17_mes_divergente_no_primeiro_arquivo_interrompe_download(scenario):
     _must_fail(run)
     assert fetcher.attempts == Counter({(NOV, "Estabelecimentos0.zip"): 1})
     assert _published(app) == []
+
+
+def test_18_saneia_razao_social_e_nome_fantasia_antes_de_persistir(scenario, capsys):
+    app, fetcher, storage, workdir, _, run = scenario
+    formatted_cpf = "123.456.789-01"
+    phone = "(16) 99999-9999"
+    email = "canario.nome@example.invalid"
+    formatted_cnpj = "12.345.678/0001-95"
+    short = "1234567890"
+    rows = [
+        ("AA00BB01", f"Comércio {formatted_cpf}", f"Contato {email}",
+         "Comércio [REMOVIDO]", "Contato [REMOVIDO]"),
+        ("AA00BB02", CPF, f"Loja {phone}", None, "Loja [REMOVIDO]"),
+        ("AA00BB03", f"Grupo {formatted_cnpj}", formatted_cpf, "Grupo [REMOVIDO]", None),
+        ("AA00BB04", f"Lote {short}", f"Loja {short}", f"Lote {short}", f"Loja {short}"),
+    ]
+    establishments, companies = [], []
+    for basic, legal, trade, _, _ in rows:
+        establishment = _establishment(basic)
+        establishment[4] = trade
+        establishments.append(establishment)
+        companies.append([basic, legal, "2062", "", "0,00", "01", ""])
+    fetcher.months[NOV] = _month(establishments=establishments, companies=companies, simples=[])
+    report = run()
+    facts = _facts(app, NOV_REF)
+    for basic, _, _, expected_legal, expected_trade in rows:
+        for key, attr, expected in [
+            (basic, "razao_social", expected_legal),
+            (basic + "00A199", "nome_fantasia", expected_trade),
+        ]:
+            row = facts[key, attr]
+            assert (row["valor"], row["ausencia"]) == (
+                expected, "removido" if expected is None else None,
+            ), (key, attr)
+    assert report["remocoes"] == {"razao_social": 3, "nome_fantasia": 3}
+    assert app.execute("SELECT DISTINCT extrator_versao FROM observation").fetchall() == [
+        {"extrator_versao": "cnpj-v2"},
+    ]
+    stored_report = json.loads((workdir / NOV / "relatorio.json").read_text(encoding="utf-8"))
+    assert stored_report["remocoes"] == report["remocoes"]
+    _assert_no_sensitive_content(
+        app, storage, workdir, report, capsys.readouterr(),
+        (formatted_cpf, "12345678901", CPF, phone, "16999999999", email,
+         formatted_cnpj, "12345678000195"),
+    )
+
+
+@pytest.mark.parametrize("stop_after", [0, 8, len(REQUIRED)], ids=["primeiro", "meio", "antes-do-banco"])
+def test_19_pausa_por_disco_e_retoma_recortes_sem_rebaixar(scenario, stop_after):
+    app, fetcher, storage, workdir, _, run = scenario
+    fetcher.months.update({NOV: _month(), DEC: _month(DEC_REF)})
+    storage.pause = lambda: len(fetcher.completed) >= stop_after
+    report = run(NOV, until=DEC)
+    assert report["status"] == "pausado"
+    assert len(fetcher.attempts) == len(fetcher.completed) == stop_after
+    assert not fetcher.listings[DEC]
+    assert _published(app) == []
+    assert _count(app, "observation") == 0
+    paused, = app.execute("SELECT estado, erro FROM ingestion_run").fetchall()
+    assert paused["estado"] == "falhou" and "DiscoCheio" in paused["erro"]
+    stored_report = json.loads((workdir / NOV / "relatorio.json").read_text(encoding="utf-8"))
+    assert stored_report["status"] == "pausado"
+
+    storage.pause = lambda: False
+    resumed = run()
+    assert resumed["estabelecimentos_sao_carlos"] == 1
+    assert fetcher.attempts == Counter({(NOV, name): 1 for name in REQUIRED})
+    assert [snapshot["referencia"] for snapshot in _published(app)] == [NOV_REF]
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]

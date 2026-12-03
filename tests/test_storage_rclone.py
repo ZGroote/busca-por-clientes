@@ -35,7 +35,7 @@ def crypt_storage(tmp_path, monkeypatch):
     monkeypatch.setenv("RCLONE_CONFIG", str(config))
     monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_TYPE", "crypt")
     monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_REMOTE", str(ciphertext))
-    monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_PASSWORD", _rclone("obscure", secrets.token_urlsafe(32)))
+    monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_PASSWORD", _rclone("obscure", "--", secrets.token_urlsafe(32)))
     # Nomes legíveis permitem localizar o ZIP cifrado sem depender do formato do ciphertext.
     monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_FILENAME_ENCRYPTION", "off")
     monkeypatch.setenv("RCLONE_CONFIG_F105CRYPT_DIRECTORY_NAME_ENCRYPTION", "false")

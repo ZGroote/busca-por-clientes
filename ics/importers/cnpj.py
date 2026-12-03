@@ -10,6 +10,7 @@ import json
 import os
 import re
 import struct
+import sys
 import tempfile
 import time
 import zlib
@@ -32,7 +33,7 @@ from ics.temporal import load_config, pertence_ao_recorte
 SOURCE = "receita_cnpj"
 BASE_URL = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
 LAYOUT = "receita-30-7-7"
-EXTRACTOR = "cnpj-v1"
+EXTRACTOR = "cnpj-v2"
 ESTAB = tuple(f"Estabelecimentos{i}.zip" for i in range(10))
 EMPRESAS = tuple(f"Empresas{i}.zip" for i in range(10))
 SIMPLES = "Simples.zip"
@@ -40,6 +41,11 @@ FILES = ESTAB + EMPRESAS + (SIMPLES,)
 BLOCK = 65536
 BATCH = 200
 DAV = "{DAV:}"
+REMOVED = "[REMOVIDO]"
+PERSONAL_IN_NAME = re.compile(
+    r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)*"
+    r"|(?:\+ *)?(?:\( *)?[0-9](?:[.\-/() +]*[0-9]){10,}\)?"
+)
 
 
 class ImportErrorCNPJ(RuntimeError):
@@ -47,6 +53,10 @@ class ImportErrorCNPJ(RuntimeError):
 
 
 class ZipError(ImportErrorCNPJ):
+    pass
+
+
+class DiscoCheio(ImportErrorCNPJ):
     pass
 
 
@@ -354,7 +364,7 @@ def natural_person(natureza):
     return natureza == "2135" or re.fullmatch(r"4[0-9]{3}", natureza) is not None
 
 
-def keep_and_minimize(row, establishments, company, known, basics):
+def keep_and_minimize(row, establishments, company, known, basics, removals):
     if establishments:
         if not pertence_ao_recorte(row[20], "".join(row[:3]), known):
             return False
@@ -363,8 +373,12 @@ def keep_and_minimize(row, establishments, company, known, basics):
         return False
     elif company:
         row[3:5] = ["", ""]
-        if natural_person(row[2]):
-            row[1] = re.sub(r"(?<![0-9])[0-9]{11}(?![0-9])", "", row[1]).strip()
+    if establishments or company:
+        index, attribute = (4, "nome_fantasia") if establishments else (1, "razao_social")
+        sanitized, removed = PERSONAL_IN_NAME.subn(REMOVED, row[index])
+        if removed:
+            row[index] = sanitized
+            removals[attribute] += 1
     return True
 
 
@@ -372,6 +386,7 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic):
     name = entry["nome"]
     establishments, company = name in ESTAB, name in EMPRESAS
     columns = 30 if establishments else 7
+    removals = {"razao_social": 0, "nome_fantasia": 0}
 
     def counted(stream):
         for block in stream:
@@ -393,7 +408,7 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic):
                         read += 1
                         if len(row) != columns:
                             raise ImportErrorCNPJ(f"{name}: linha {read} possui {len(row)} colunas, esperado {columns}")
-                        if keep_and_minimize(row, establishments, company, known, basics):
+                        if keep_and_minimize(row, establishments, company, known, basics, removals):
                             writer.writerow(row)
                             kept += 1
                 except csv.Error as error:
@@ -401,7 +416,7 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic):
             if stream.size != entry["bytes"] or not stream.sha256:
                 raise ImportErrorCNPJ(f"{name}: tamanho do stream diverge da listagem WebDAV")
     return {**entry, "sha256": stream.sha256, "linhas_lidas": read,
-            "linhas_mantidas": kept, "data_membro": extracted}
+            "linhas_mantidas": kept, "data_membro": extracted, "remocoes": removals}
 
 
 def recorte_rows(path):
@@ -416,12 +431,18 @@ def set_fingerprint(values):
     return digest.hexdigest()
 
 
-def download_cache(fetcher, entries, folder, month, known, sleep, traffic):
+def check_disk(storage):
+    if storage.should_pause():
+        raise DiscoCheio("Pausa por limite de armazenamento local")
+
+
+def download_cache(fetcher, storage, entries, folder, month, known, sleep, traffic, report):
     listing_key = hashlib.sha256(json_bytes(entries)).hexdigest()
     known_key = set_fingerprint(known)
     basics = set()
     selected = {}
     for name in FILES:
+        started = time.perf_counter()
         target = folder / f"{Path(name).stem}.csv.gz"
         marker = folder / f"{Path(name).stem}.json"
         # shortcut: mude a versão do recorte em EXTRACTOR se a sanitização mudar.
@@ -441,6 +462,7 @@ def download_cache(fetcher, entries, folder, month, known, sleep, traffic):
         if cached is None:
             restarts = 0
             while True:
+                check_disk(storage)
                 try:
                     metadata = filter_zip(fetcher, entries[name], target, month, known, basics, traffic)
                     break
@@ -453,6 +475,13 @@ def download_cache(fetcher, entries, folder, month, known, sleep, traffic):
             cached = {**metadata, "contexto": context, "recorte_sha256": file_sha256(target)}
             save_json(marker, cached)
         selected[name] = (target, cached)
+        for attribute, count in cached["remocoes"].items():
+            report["remocoes"][attribute] += count
+        report["arquivos"].append({key: cached[key] for key in (
+            "nome", "linhas_lidas", "linhas_mantidas", "bytes", "sha256",
+        )})
+        print(f"{month} {name} lidas={cached['linhas_lidas']} mantidas={cached['linhas_mantidas']} "
+              f"segundos={time.perf_counter() - started:.3f}", file=sys.stderr, flush=True)
         if name in ESTAB:
             basics.update(row[0] for row in recorte_rows(target))
     return selected, basics
@@ -471,8 +500,11 @@ def source_date(value):
 
 def fact(entity, attribute, value, digest, *, effective=None, related=None):
     missing = value is None or value == ""
-    return {"entity_id": entity, "atributo": attribute, "valor": None if missing else value,
-            "ausencia": "nao_informado" if missing and related is None else None,
+    removed = (attribute in ("razao_social", "nome_fantasia") and not missing and REMOVED in value
+               and not any(char.isalnum() for char in value.replace(REMOVED, "")))
+    absence = "removido" if removed else "nao_informado" if missing and related is None else None
+    return {"entity_id": entity, "atributo": attribute, "valor": None if missing or removed else value,
+            "ausencia": absence,
             "data_efetiva": effective, "relacao": related, "sha256": digest}
 
 
@@ -539,6 +571,7 @@ def register_facts(cursor, facts, reference, run_id):
 
 
 def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report):
+    print(f"{report['mes']} carga de pessoas jurídicas", file=sys.stderr, flush=True)
     companies = {}
     for name in EMPRESAS:
         path, metadata = selected[name]
@@ -557,6 +590,7 @@ def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash
                                                simples_meta["recorte_sha256"])]
             report["observacoes_novas"] += register_facts(cursor, facts, reference, run_id)
 
+    print(f"{report['mes']} carga de estabelecimentos e presenças", file=sys.stderr, flush=True)
     snapshot, = cursor.execute(
         """INSERT INTO public.snapshot (fonte, referencia, layout_versao, manifesto_sha256,
                                         obtido_em, cobertura, ingestion_run_id)
@@ -603,7 +637,6 @@ def peak_memory():
             return stats.PeakWorkingSetSize
     else:
         import resource
-        import sys
 
         size = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         return size if sys.platform == "darwin" else size * 1024
@@ -616,7 +649,8 @@ def empty_report(month):
         "empresas_ausentes", "observacoes_novas", "segundos", "bytes_trafegados", "hot_bytes",
     ), 0)
     return {**report, "mes": month, "referencia": None, "run_id": None,
-            "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory()}
+            "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory(),
+            "remocoes": {"razao_social": 0, "nome_fantasia": 0}}
 
 
 def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment):
@@ -681,17 +715,16 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
                WHERE e.tipo = 'estabelecimento_cadastral' AND s.cobertura <> 'lacuna'
                  AND r.estado = 'concluida' AND r.publicado_em IS NOT NULL"""
         )}
-        selected, basics = download_cache(fetcher, entries, folder, month, known, sleep, traffic)
+        selected, basics = download_cache(fetcher, storage, entries, folder, month, known, sleep, traffic, report)
         reference = max(meta["data_membro"] for _, meta in selected.values())
         report["referencia"] = reference
+        check_disk(storage)
+        print(f"{month} gravação de recortes e manifesto", file=sys.stderr, flush=True)
         artifact_bytes = 0
-        for name, (path, meta) in selected.items():
+        for path, _ in selected.values():
             body = path.read_bytes()
             storage.put(body, group=f"receita/sao-carlos/{month}", reproducible=True)
             artifact_bytes += len(body)
-            report["arquivos"].append({key: meta[key] for key in (
-                "nome", "linhas_lidas", "linhas_mantidas", "bytes", "sha256",
-            )})
         manifest = {"mes": month, "referencia": reference, "arquivos": [
             {**entry, "sha256": selected[name][1]["sha256"] if name in selected else None}
             for name, entry in sorted(entries.items())
@@ -700,16 +733,21 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
         manifest_hash = hashlib.sha256(body).hexdigest()
         storage.put(body, group=f"receita/manifesto/{month}", reproducible=False)
         artifact_bytes += len(body)
+        check_disk(storage)
         stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report)
         report["hot_bytes"] = storage.status()["hot_bytes"] if hasattr(storage, "status") else artifact_bytes
         cursor.execute("UPDATE public.ingestion_run SET bytes = %s, sha256_origem = %s WHERE id = %s",
                      (traffic[0], manifest_hash, run_id))
+        print(f"{month} publicação do lote", file=sys.stderr, flush=True)
         with conn.transaction():
             cursor.execute("SELECT public.publicar_lote(%s)", (run_id,))
     except (Exception, KeyboardInterrupt) as error:
         cursor.execute("UPDATE public.ingestion_run SET estado = 'falhou', erro = %s, bytes = %s WHERE id = %s",
                      (type(error).__name__, traffic[0], run_id))
-        raise
+        if not isinstance(error, DiscoCheio):
+            raise
+        report.update(status="pausado", erro="DiscoCheio")
+        print(f"{month} pausado por limite de armazenamento local", file=sys.stderr, flush=True)
 
     report.update(segundos=round(time.perf_counter() - started, 3),
                   bytes_trafegados=traffic[0], pico_ram_bytes=peak_memory())
@@ -782,10 +820,15 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None, workdir=None, slee
                 report = import_month(conn, cursor, fetcher, storage, root, month, sleep, args.env)
                 reports.append(report)
                 print(json_bytes(report).decode("utf-8"))
+                if report["status"] == "pausado":
+                    break
         finally:
             cursor.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (SOURCE,))
-    return reports[0] if len(reports) == 1 else {"meses": reports}
+    if len(reports) == 1:
+        return reports[0]
+    return {"meses": reports, "status": reports[-1]["status"]}
 
 
 if __name__ == "__main__":
-    main()
+    if main()["status"] == "pausado":
+        raise SystemExit(1)
