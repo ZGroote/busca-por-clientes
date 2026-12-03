@@ -7,11 +7,14 @@
 |---|---|---|---|---|
 | F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | em execução | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
 | F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, evidências, migrações) | Gerente Codex | aguardando F0-01 | idem + `db/migrations/` |
-| F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em execução | `docs/research/cnpj-receita.md` |
-| F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em execução | `docs/research/fontes.md` |
+| F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em correção (F0-07b) | `docs/research/cnpj-receita.md` |
+| F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em correção (F0-07b) | `docs/research/fontes.md` |
 | F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
 | F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
-| F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | em execução | `docs/research/provedores.md` |
+| F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | **feito** → ADR-007 | `docs/research/provedores.md` |
+| F0-07 | Revisão de F0-02/03 (14 correções devolvidas) | Gerente Claude | aguardando bucha | `docs/reviews/F0-07-fontes.md` |
+| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Codex | em execução | `ics/fetch.py`, `tests/test_fetch.py` |
+| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Codex | em execução | `ics/storage.py`, `tests/test_storage.py` |
 
 Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
 Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
