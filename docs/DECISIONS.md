@@ -26,7 +26,13 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Semanal: teste de restauração em banco descartável, comparando **contagem de linhas** das tabelas com a origem. Falha = incidente.
 - Alerta se o último backup bom tiver > 26 h (PC desligado às 03:00 não pode passar em silêncio): checagem no logon.
 - Limiar de disco: C: livre < 5 GB → importações e downloads param; < 2 GB → backup local para e alerta.
-**Pendente (bloqueia a 1ª importação não reproduzível).** Destino fora do C: — aguardando operador.
+**Destino fora do C: (decisão do operador, 2026-12-03): Google Drive pessoal do operador**, via `rclone` (binário portátil, open source) em `C:\ics\bin`:
+- Escopo OAuth `drive.file`: o rclone só enxerga os arquivos que ele mesmo criou, nada mais do Drive.
+- Remoto `crypt` por cima: dumps e evidências são **criptografados antes de sair da máquina** (há dados de MEI/sócios — LGPD). Senha do crypt gerada localmente; o operador guarda uma cópia fora do PC — sem ela o backup remoto é inútil.
+- `rclone copy` (nunca `sync`): apagar algo local não apaga o remoto. Retenção remota própria (30 diários + 12 mensais).
+- Upload falhou ou Drive fora do ar → alerta, operação local segue (ADR-001).
+- `rclone.conf` e senha do crypt ficam em `C:\ics\secrets\`, fora do repo.
+- Teste de restauração mensal **a partir do Drive** (baixa, decifra, restaura em banco descartável).
 
 ## ADR-004 — Proveniência por registro (2026-12-03)
 **Contexto.** §9/§25/§31: importar sem proveniência obriga reimportar.
