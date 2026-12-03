@@ -35,6 +35,8 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - **Recuperação total em outro computador** (`docs/RECOVERY.md`): clonar repo → `setup.ps1` → configurar rclone (login + senha do crypt guardada pelo operador) → baixar → verificar sha256 → restaurar globals e dumps → evidências. Ensaio completo uma vez antes do piloto, em diretório e portas separados.
 **Segredos.** Senha do crypt e `rclone.conf` em `C:\ics\secrets\` (fora do repo). Operador guarda cópia da senha do crypt fora do PC — sem ela não há recuperação. `.env.*` são regeneráveis pelo `setup.ps1`.
 
+**Cliente OAuth próprio (2026-12-03).** O rclone usa o cliente OAuth `ics-rclone` do operador (projeto Google Cloud próprio, app publicado "em produção", só o escopo `drive.file`, política em `docs/PRIVACY.md`). O ID e a chave secreta ficam em `C:\ics\secrets\google-oauth.txt`. O cliente compartilhado do rclone foi abandonado: ele estava sendo desligado e batia no limite de uso. Com `drive.file`, cada cliente só vê os arquivos que ele mesmo criou; por isso, ao trocar de cliente, os arquivos do cliente antigo foram apagados (eram só cópias) e reenviados. Recuperação em outro PC: além de `rclone.conf` e `.env.crypt`, levar `google-oauth.txt`. **Não** trocar de cliente OAuth sem migrar os arquivos.
+
 ## ADR-004 — Proveniência por registro (2026-12-03)
 **Contexto.** §9/§25/§31: importar sem proveniência obriga reimportar.
 **Decisão.** Todo dado de negócio aponta para uma linha de `ingestion_run` (fonte, URL, data de coleta, método, hash do arquivo/resposta, versão do código, versão do schema). Todo fato derivado guarda `estado` (os 7 do AGENTS), `ingestion_run_id` e, quando houver, `evidence_sha256`. Histórico não é sobrescrito: atualização = nova versão da linha.
