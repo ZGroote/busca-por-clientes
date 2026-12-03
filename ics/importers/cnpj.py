@@ -16,11 +16,13 @@ import tempfile
 import time
 import uuid
 import zlib
+from collections import defaultdict
 from contextlib import ExitStack, contextmanager, suppress
 from datetime import UTC, date, datetime
 from itertools import batched
 from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
+from unicodedata import normalize
 from xml.etree import ElementTree
 
 import psycopg
@@ -35,7 +37,10 @@ from ics.temporal import load_config, pertence_ao_recorte
 SOURCE = "receita_cnpj"
 BASE_URL = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
 LAYOUT = "receita-30-7-7"
-EXTRACTOR = "cnpj-v3"
+EXTRACTOR = "cnpj-v5"
+EMAIL_DOMAINS_PATH = Path(__file__).resolve().parents[2] / "config" / "email_dominios_livres.txt"
+PUBLIC_SUFFIX_LIST_PATH = EMAIL_DOMAINS_PATH.with_name("public_suffix_list.dat")
+DOMAIN_LABEL = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 ESTAB = tuple(f"Estabelecimentos{i}.zip" for i in range(10))
 EMPRESAS = tuple(f"Empresas{i}.zip" for i in range(10))
 SIMPLES = "Simples.zip"
@@ -510,9 +515,103 @@ def natural_person(natureza):
     return natureza == "2135" or re.fullmatch(r"4[0-9]{3}", natureza) is not None
 
 
-def minimize(row, establishments, company, removals=None):
+def idna_domain(domain):
+    domain = normalize("NFC", domain.lower())
+    labels = domain.split(".")
+    normalized = []
+    for label in labels:
+        ascii_label = label.encode("idna").decode("ascii")
+        if not DOMAIN_LABEL.fullmatch(ascii_label):
+            raise ValueError("Rótulo de domínio inválido")
+        if ascii_label.startswith("xn--"):
+            ascii_label.encode("ascii").decode("idna")
+        normalized.append(ascii_label)
+    result = ".".join(normalized)
+    if len(result) > 253:
+        raise ValueError("Domínio muito longo")
+    return result
+
+
+def load_public_suffixes():
+    rules = set()
+    try:
+        for line in PUBLIC_SUFFIX_LIST_PATH.read_text(encoding="utf-8").splitlines():
+            rule = line.partition("//")[0].strip()
+            if rule:
+                prefix = "*." if rule.startswith("*.") else "!" if rule.startswith("!") else ""
+                domain = idna_domain(rule[len(prefix):])
+                if prefix == "!" and "." not in domain:
+                    raise ValueError("Exceção do PSL sem domínio pai")
+                rules.add(prefix + domain)
+        if not rules:
+            raise ValueError("PSL vazio")
+    except (OSError, ValueError) as error:
+        raise ImportErrorCNPJ("Lista public_suffix_list.dat indisponível ou inválida") from error
+    return rules
+
+
+def registrable_domain(domain, suffix_rules):
+    labels = domain.split(".")
+    suffix_size = 1
+    for index in range(len(labels)):
+        suffix = ".".join(labels[index:])
+        if "!" + suffix in suffix_rules:
+            suffix_size = len(labels) - index - 1
+            break
+        wildcard = index + 1 < len(labels) and "*." + ".".join(labels[index + 1:]) in suffix_rules
+        if suffix in suffix_rules or wildcard:
+            suffix_size = max(suffix_size, len(labels) - index)
+    if len(labels) > suffix_size:
+        return ".".join(labels[-suffix_size - 1:])
+
+
+def load_free_email_domains():
+    try:
+        lines = EMAIL_DOMAINS_PATH.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeError) as error:
+        raise ImportErrorCNPJ("Lista email_dominios_livres.txt indisponível") from error
+    domains = {domain for line in lines if (domain := line.partition("#")[0].strip().lower())}
+    try:
+        if not domains or any("." not in domain for domain in domains):
+            raise ValueError("Lista de provedores inválida")
+        return {idna_domain(domain) for domain in domains}
+    except ValueError as error:
+        raise ImportErrorCNPJ("Lista email_dominios_livres.txt vazia ou inválida") from error
+
+
+def sanitize_email(value, email_policy, *, raw=False):
+    value = value.strip()
+    if not value:
+        return "@" if raw else ""
+    if not raw and value in ("@", "@-", "@*"):
+        return value
+    _, separator, domain = value.rpartition("@")
+    if not separator:
+        return "@-"
+    free_domains, suffix_rules = email_policy
+    try:
+        domain = idna_domain(domain.strip().removesuffix("."))
+    except ValueError:
+        return "@-"
+    tld = domain.rsplit(".", 1)[-1]
+    if (not (tld.startswith("xn--") or re.fullmatch(r"[a-z]{2,24}", tld))
+            or re.search(r"[0-9]{11,}", domain)):
+        return "@-"
+    domain = registrable_domain(domain, suffix_rules)
+    if domain is None:
+        return "@-"
+    suffix = domain
+    while suffix:
+        if suffix in free_domains:
+            return "@-"
+        suffix = suffix.partition(".")[2]
+    return "@" + domain
+
+
+def minimize(row, establishments, company, removals=None, *, email_policy=None, raw_email=False):
     if establishments:
-        row[21:28] = [""] * 7
+        row[21:27] = [""] * 6
+        row[27] = sanitize_email(row[27], email_policy, raw=raw_email)
     elif company:
         row[3:5] = ["", ""]
     fields = ((4, "nome_fantasia"), (16, "complemento")) if establishments else (
@@ -530,7 +629,8 @@ def in_scope(row, establishments, known, basics):
     return row[0] in basics
 
 
-def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive=False, send=True):
+def filter_zip(fetcher, entry, target, month, known, basics, traffic, *,
+               email_policy, archive=False, send=True):
     name = entry["nome"]
     establishments, company = name in ESTAB, name in EMPRESAS
     columns = 30 if establishments else 7
@@ -560,7 +660,8 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive
                         if len(row) != columns:
                             raise ImportErrorCNPJ(f"{name}: linha {read} possui {len(row)} colunas, esperado {columns}")
                         if in_scope(row, establishments, known, basics):
-                            minimize(row, establishments, company, removals)
+                            minimize(row, establishments, company, removals,
+                                     email_policy=email_policy, raw_email=True)
                             writer.writerow(row)
                             kept += 1
                 except csv.Error as error:
@@ -574,12 +675,12 @@ def filter_zip(fetcher, entry, target, month, known, basics, traffic, *, archive
             "segundos_bloqueado_envio": upload.blocked}
 
 
-def recorte_rows(artifact, *, replay_name=None):
+def recorte_rows(artifact, *, replay_name=None, email_policy=None):
     source = io.BytesIO(artifact) if isinstance(artifact, bytes) else artifact
     with gzip.open(source, "rt", encoding="latin-1", newline="") as file:
         for row in csv.reader(file, delimiter=";", strict=True):
             if replay_name is not None:
-                minimize(row, replay_name in ESTAB, replay_name in EMPRESAS)
+                minimize(row, replay_name in ESTAB, replay_name in EMPRESAS, email_policy=email_policy)
             yield row
 
 
@@ -622,9 +723,11 @@ def report_file(report, meta, started, *, downloaded=False):
           f"segundos={time.perf_counter() - started:.3f}", file=sys.stderr, flush=True)
 
 
-def download_cache(fetcher, storage, entries, folder, month, known, sleep, traffic, report, *, archive=False):
+def download_cache(fetcher, storage, entries, folder, month, known, sleep, traffic, report, *,
+                   email_policy, archive=False):
     listing_key = hashlib.sha256(json_bytes(entries)).hexdigest()
     known_key = set_fingerprint(known)
+    email_domains_key = [set_fingerprint(rules) for rules in email_policy]
     basics = set()
     selected = {}
     for name in FILES:
@@ -633,6 +736,8 @@ def download_cache(fetcher, storage, entries, folder, month, known, sleep, traff
         marker = folder / f"{Path(name).stem}.json"
         # shortcut: mude a versão do recorte em EXTRACTOR se a sanitização mudar.
         context = {"listagem": listing_key, "conhecidos": known_key, "extrator": EXTRACTOR}
+        if name in ESTAB:
+            context["dominios_livres"] = email_domains_key
         if name == EMPRESAS[0]:
             basics_key = set_fingerprint(basics)
         if name not in ESTAB:
@@ -653,7 +758,7 @@ def download_cache(fetcher, storage, entries, folder, month, known, sleep, traff
                 check_disk(storage)
                 try:
                     metadata = filter_zip(fetcher, entries[name], target, month, known, basics, traffic,
-                                          archive=archive, send=restarts < 2)
+                                          email_policy=email_policy, archive=archive, send=restarts < 2)
                     break
                 except FetchDeferred as error:
                     wait_for_release(error, sleep)
@@ -672,7 +777,7 @@ def download_cache(fetcher, storage, entries, folder, month, known, sleep, traff
     return selected, basics
 
 
-def replay_recortes(storage, folder, month, report):
+def replay_recortes(storage, folder, month, report, email_policy):
     hashes = storage.objects(f"receita/manifesto/{month}")
     if not hashes:
         raise ImportErrorCNPJ(f"{month}: manifesto nacional não encontrado no armazenamento")
@@ -720,7 +825,7 @@ def replay_recortes(storage, folder, month, report):
             for row in recorte_rows(artifact):
                 if len(row) != (30 if establishments else 7):
                     raise ImportErrorCNPJ(f"{month}: layout inválido no recorte de {name}")
-                minimize(row, establishments, company, removals)
+                minimize(row, establishments, company, removals, email_policy=email_policy)
                 kept += 1
                 if establishments:
                     basics.add(row[0])
@@ -734,6 +839,79 @@ def replay_recortes(storage, folder, month, report):
     return selected, basics, reference, manifest_hash
 
 
+def shared_email_keys(selected, email_policy):
+    seen = defaultdict(set)
+    candidates = []
+    for name in ESTAB:
+        for row in recorte_rows(selected[name][0]):
+            marker = sanitize_email(row[27], email_policy)
+            if marker in ("", "@", "@-", "@*"):
+                continue
+            # Usar o domínio só para descobrir o site do próprio estabelecimento.
+            basics = seen[marker]
+            if len(basics) < 4:
+                basics.add(row[0])
+            candidates.append(("".join(row[:3]), marker))
+    return {key for key, marker in candidates if len(seen[marker]) == 4}
+
+
+def redact_email_recortes(selected, folder, report, email_policy, *, replay):
+    companies = {
+        row[0] for name in EMPRESAS for row in recorte_rows(selected[name][0])
+        if re.fullmatch(r"[0-9]{4}", row[2]) and not natural_person(row[2])
+    }
+    if replay:
+        shared = shared_email_keys(selected, email_policy)
+    else:
+        checkpoint = folder / ".redacao-email.json"
+        context = hashlib.sha256(json_bytes([
+            (meta["sha256"], meta["contexto"]) for _, meta in selected.values()
+        ])).hexdigest()
+        previous = json.loads(checkpoint.read_bytes()) if checkpoint.exists() else {}
+        if previous.get("contexto") == context:
+            shared = set(previous["compartilhados"])
+        else:
+            shared = shared_email_keys(selected, email_policy)
+            # Persiste só os CNPJs classificados antes de substituir qualquer recorte.
+            save_json(checkpoint, {"contexto": context, "compartilhados": sorted(shared)})
+
+    counts = report["dominios_email"]
+    for name in ESTAB:
+        artifact, meta = selected[name]
+        output = io.BytesIO()
+        changed = False
+        with gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as compressed, \
+                io.TextIOWrapper(compressed, encoding="latin-1", newline="") as file:
+            writer = csv.writer(file, delimiter=";", quoting=csv.QUOTE_ALL)
+            for row in recorte_rows(artifact):
+                before = row[27]
+                marker = sanitize_email(before, email_policy)
+                if marker in ("", "@"):
+                    bucket = "sem_email"
+                elif row[0] not in companies:
+                    marker, bucket = "@-", "pessoa_natural"
+                elif marker == "@*" or (marker != "@-" and "".join(row[:3]) in shared):
+                    marker, bucket = "@*", "compartilhados"
+                else:
+                    bucket = "descartados" if marker == "@-" else "mantidos"
+                counts[bucket] += 1
+                changed |= marker != before
+                row[27] = marker
+                writer.writerow(row)
+        if changed:
+            content = output.getvalue()
+            if replay:
+                selected[name] = (content, meta)
+            else:
+                with atomic_file(artifact) as file:
+                    file.write(content)
+                meta["recorte_sha256"] = hashlib.sha256(content).hexdigest()
+                save_json(folder / f"{Path(name).stem}.json", meta)
+        if not replay:
+            for unfinished in folder.glob(f".{artifact.name}.*"):
+                unfinished.unlink(missing_ok=True)
+
+
 def source_date(value):
     if re.fullmatch(r"[0-9]{8}", value):
         try:
@@ -745,14 +923,15 @@ def source_date(value):
     return None
 
 
-def fact(entity, attribute, value, digest, *, effective=None, related=None):
+def fact(entity, attribute, value, digest, *, effective=None, related=None, estado="confirmado",
+         evidence_ref=None):
     missing = value is None or value == ""
     removed = (attribute in ("razao_social", "nome_fantasia") and not missing and REMOVED in value
                and not any(char.isalnum() for char in value.replace(REMOVED, "")))
     absence = "removido" if removed else "nao_informado" if missing and related is None else None
     return {"entity_id": entity, "atributo": attribute, "valor": None if missing or removed else value,
-            "ausencia": absence,
-            "data_efetiva": effective, "relacao": related, "sha256": digest}
+            "ausencia": absence, "estado": estado,
+            "data_efetiva": effective, "relacao": related, "sha256": digest, "evidence_ref": evidence_ref}
 
 
 def establishment_facts(row, entity, person, digest):
@@ -771,6 +950,16 @@ def establishment_facts(row, entity, person, digest):
         yield fact(entity, attribute, value, digest)
     yield fact(entity, "situacao_cadastral", row[5], digest, effective=source_date(row[6]))
     yield fact(entity, "rel_pessoa_juridica", None, digest, related=person)
+    if row[27]:
+        email = row[27]
+        if email == "@*":
+            yield fact(entity, "dominio_email", "compartilhado", digest, estado="nao_aplicavel")
+            return
+        domain = None if email in ("@", "@-") else email[1:]
+        observation = fact(entity, "dominio_email", domain, digest, estado="provavel")
+        if email == "@-":
+            observation["ausencia"] = "removido"
+        yield observation
 
 
 def company_facts(entity, company, simples, simples_digest):
@@ -783,8 +972,12 @@ def company_facts(entity, company, simples, simples_digest):
     for attribute, index in (("opcao_simples", 1), ("opcao_mei", 4)):
         option = simples[index] if simples is not None else ""
         flag = {"S": True, "N": False}.get(option)
-        effective = source_date(simples[index + (1 if flag else 2)]) if flag is not None else None
-        yield fact(entity, attribute, flag, simples_digest, effective=effective)
+        since = source_date(simples[index + 1]) if flag is not None else None
+        until = source_date(simples[index + 2]) if flag is False else None
+        # A exclusão continua sendo um fato booleano. A 0105 interpreta também a data de opção.
+        interval = f"receita:opcao-desde:{since}" if since and until and since <= until else None
+        yield fact(entity, attribute, flag, simples_digest, effective=since if flag else until,
+                   evidence_ref=interval)
 
 
 def entity_ids(cursor, kind, keys):
@@ -805,19 +998,19 @@ def register_facts(cursor, facts, reference, run_id):
     return cursor.execute(
         """SELECT count(result.observation_id)
            FROM jsonb_to_recordset(%s::jsonb) AS f(
-               entity_id bigint, atributo text, valor jsonb, ausencia text,
-               data_efetiva date, relacao bigint, sha256 text
+               entity_id bigint, atributo text, valor jsonb, ausencia text, estado text,
+               data_efetiva date, relacao bigint, sha256 text, evidence_ref text
            )
            CROSS JOIN LATERAL public.registrar_observacao(
                f.entity_id, f.atributo, f.valor, %s, %s::date, %s, %s, %s,
-               p_data_efetiva => f.data_efetiva, p_evidence_sha256 => f.sha256,
-               p_valor_entity_id => f.relacao, p_ausencia => f.ausencia
+               p_data_efetiva => f.data_efetiva, p_evidence_sha256 => f.sha256, p_evidence_ref => f.evidence_ref,
+               p_valor_entity_id => f.relacao, p_ausencia => f.ausencia, p_estado => f.estado
            ) AS result""",
         (Jsonb(facts), SOURCE, reference, run_id, LAYOUT, EXTRACTOR),
     ).fetchone()[0]
 
 
-def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report):
+def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report, email_policy):
     print(f"{report['mes']} carga de pessoas jurídicas", file=sys.stderr, flush=True)
     companies = {}
     for name in EMPRESAS:
@@ -847,7 +1040,7 @@ def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash
     def establishment_rows():
         for name in ESTAB:
             path, meta = selected[name]
-            for row in recorte_rows(path, replay_name=name):
+            for row in recorte_rows(path, replay_name=name, email_policy=email_policy):
                 yield row, meta["recorte_sha256"]
 
     rows = establishment_rows()
@@ -903,6 +1096,8 @@ def empty_report(month):
     return {**report, "mes": month, "referencia": None, "run_id": None,
             "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory(),
             "remocoes": dict.fromkeys(REDACTED_FIELDS, 0), "banco_bytes": None,
+            "dominios_email": dict.fromkeys(
+                ("mantidos", "descartados", "sem_email", "pessoa_natural", "compartilhados"), 0),
             "upload_bytes_por_segundo": None, "arquivos_pendentes": [], "erros_envio": {}}
 
 
@@ -1042,9 +1237,11 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
     report["run_id"] = run_id
     traffic = [0]
     try:
+        email_policy = load_free_email_domains(), load_public_suffixes()
         artifact_bytes = 0
         if replay:
-            selected, basics, reference, manifest_hash = replay_recortes(storage, folder, month, report)
+            selected, basics, reference, manifest_hash = replay_recortes(storage, folder, month, report, email_policy)
+            redact_email_recortes(selected, folder, report, email_policy, replay=True)
         else:
             entries, listing_bytes = listing(fetcher, url, sleep)
             traffic[0] += listing_bytes
@@ -1058,16 +1255,17 @@ def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment
                      AND r.estado = 'concluida' AND r.publicado_em IS NOT NULL"""
             )}
             selected, basics = download_cache(fetcher, storage, entries, folder, month, known,
-                                              sleep, traffic, report, archive=archive)
+                                              sleep, traffic, report, email_policy=email_policy, archive=archive)
             reference = max(meta["data_membro"] for _, meta in selected.values())
             report["referencia"] = reference
+            redact_email_recortes(selected, folder, report, email_policy, replay=False)
             check_disk(storage)
             print(f"{month} gravação de recortes e manifesto", file=sys.stderr, flush=True)
             manifest_hash, artifact_bytes = store_recortes(storage, selected, entries, month, reference,
                                                           archive=archive)
         report["referencia"] = reference
         check_disk(storage)
-        stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report)
+        stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report, email_policy)
         report["hot_bytes"] = storage.status()["hot_bytes"] if hasattr(storage, "status") else artifact_bytes
         cursor.execute("UPDATE public.ingestion_run SET bytes = %s, sha256_origem = %s WHERE id = %s",
                      (traffic[0], manifest_hash, run_id))
@@ -1121,7 +1319,7 @@ def app_connection(environment):
     if options.keys() != set(keys.values()) or options["user"] != f"{environment}_app":
         raise ImportErrorCNPJ(f"Configuração da role {environment}_app inválida")
     try:
-        return psycopg.connect(**options, autocommit=True)
+        return psycopg.connect(**options, autocommit=True, client_encoding="UTF8")
     except psycopg.Error:
         raise ImportErrorCNPJ("Falha de conexão com o banco da role app") from None
 

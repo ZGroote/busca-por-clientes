@@ -3,6 +3,7 @@
 import csv
 import gzip
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -25,12 +26,13 @@ from psycopg import sql
 
 from ics.fetch import FetchDeferred, FetchRestartRequired, Response, SourceSuspended, StreamResponse
 from ics.storage import StorageConfig, StorageManager
-from test_schema_temporal import cluster  # noqa: F401
+from test_schema_temporal import ROOT, cluster  # noqa: F401
 from test_storage_rclone import RCLONE
 
 
 BASE = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
 SOURCE = "receita_cnpj"
+EXPECTED_EXTRACTOR = "cnpj-v5"
 NOV, DEC = "2026-11", "2026-12"
 NOV_REF, DEC_REF = date(2026, 11, 14), date(2026, 12, 14)
 BASIC = "AB12CD34"
@@ -365,12 +367,12 @@ def test_02_minimizacao_em_banco_storage_workdir_e_relatorio(scenario, capsys):
     establishments = [row for row in filtered if len(row) == 30]
     companies = [row for row in filtered if len(row) == 7 and row[2] in {"2135", "4014"}]
     assert len(establishments) == len(companies) == 2
-    assert all(row[21:28] == [""] * 7 for row in establishments)
+    assert all(row[21:27] == [""] * 6 and row[27] == "@-" for row in establishments)
     assert all(row[3] == "" for row in companies)
     assert (workdir / NOV / "relatorio.json").is_file()
     _assert_no_sensitive_content(
         app, storage, workdir, report, capsys.readouterr(),
-        (PHONE, EMAIL, QUALIFICATION, CPF, "700987655", "700987656"),
+        (PHONE, EMAIL, EMAIL.split("@")[0], QUALIFICATION, CPF, "700987655", "700987656"),
     )
 
 
@@ -386,6 +388,7 @@ def test_03_atributos_e_valores_em_estado_em(scenario):
             "matriz_filial": "1", "nome_fantasia": 'Loja "Café"', "situacao_cadastral": "02",
             "motivo_situacao": "00", "data_inicio_atividade": "2024-01-17",
             "cnae_principal": "5620104", "cnaes_secundarios": ["4711301", "4729601"],
+            "dominio_email": None,
             "endereco": {"tipo_logradouro": "PRAÇA", "logradouro": "Praça; do Café", "numero": "12",
                          "complemento": "Sala 2", "bairro": "Centro", "cep": "13560000",
                          "municipio": "7079", "uf": "SP"},
@@ -397,6 +400,7 @@ def test_03_atributos_e_valores_em_estado_em(scenario):
         },
     }
     assert facts == {(key, attr): value for key, attrs in expected.items() for attr, value in attrs.items()}
+    assert _email_facts(app) == {CNPJ: (None, "removido", "provavel", EXPECTED_EXTRACTOR)}
 
 
 def test_04_reimportacao_do_mes_publicado_e_noop(scenario):
@@ -596,7 +600,7 @@ def test_15_volume_importado_em_transacoes_limitadas(scenario):
     assert report["estabelecimentos_sao_carlos"] == total
     assert _count(app, "establishment_seen") == total
     assert _count(app, "entity") == total + 1
-    assert _count(app, "observation") == 9 * total + 6
+    assert _count(app, "observation") == 10 * total + 6
     assert [row["referencia"] for row in _published(app)] == [NOV_REF]
 
 
@@ -639,7 +643,7 @@ def test_16_carga_interrompida_reusa_todos_os_arquivos(scenario, cluster, monkey
     assert calls == fail_on
     assert _published(app) == []
     assert app.execute("SELECT estado FROM ingestion_run").fetchall() == [{"estado": "falhou"}]
-    assert 0 < _count(app, "observation") < 9 * total + 6
+    assert 0 < _count(app, "observation") < 10 * total + 6
     assert fetcher.completed == Counter({(NOV, name): 1 for name in REQUIRED})
     attempts = fetcher.attempts.copy()
 
@@ -647,7 +651,7 @@ def test_16_carga_interrompida_reusa_todos_os_arquivos(scenario, cluster, monkey
     report = run()
     assert fetcher.attempts == attempts
     assert (report["estabelecimentos_sao_carlos"], report["ativos"], report["observacoes_novas"]) == (
-        total, total, 9 * total + 6,
+        total, total, 10 * total + 6,
     )
     assert [row["referencia"] for row in _published(app)] == [NOV_REF]
     row = app.execute(
@@ -705,7 +709,7 @@ def test_18_saneia_razao_social_e_nome_fantasia_antes_de_persistir(scenario, cap
             ), (key, attr)
     assert report["remocoes"] == {"razao_social": 3, "nome_fantasia": 3, "complemento": 0}
     assert app.execute("SELECT DISTINCT extrator_versao FROM observation").fetchall() == [
-        {"extrator_versao": "cnpj-v3"},
+        {"extrator_versao": EXPECTED_EXTRACTOR},
     ]
     stored_report = json.loads((workdir / NOV / "relatorio.json").read_text(encoding="utf-8"))
     assert stored_report["remocoes"] == report["remocoes"]
@@ -781,13 +785,15 @@ def test_21_saneia_complemento_no_recorte_e_no_banco(scenario, capsys):
     )
 
 
-def _seed_legacy_recorte(storage, workdir, *, legacy=False, broken=None):
-    establishments = _establishment()
-    establishments[4] = "Loja recorte@example.invalid"
-    establishments[16] = "Sala 2 (16) 98888-7777"
+def _seed_legacy_recorte(storage, workdir, *, legacy=False, broken=None, establishments=None, companies=None):
+    if establishments is None:
+        establishment = _establishment()
+        establishment[4] = "Loja recorte@example.invalid"
+        establishment[16] = "Sala 2 (16) 98888-7777"
+        establishments = [establishment]
     records = {
-        "Estabelecimentos0.zip": [establishments],
-        "Empresas0.zip": [_company()],
+        "Estabelecimentos0.zip": establishments,
+        "Empresas0.zip": [_company()] if companies is None else companies,
         "Simples.zip": [_simple()],
     }
     group = f"receita/sao-carlos/{NOV}"
@@ -1288,3 +1294,355 @@ def test_32_f107d_terceira_tentativa_da_receita_nao_envia(scenario, rclone_probe
     assert not (destination / NOV / name).exists()
     _assert_no_temporary_archive(destination)
     assert [item["referencia"] for item in _published(app)] == [NOV_REF]
+
+
+def _email_facts(app, run_id=None):
+    return {
+        row["cnpj"]: (row["valor"], row["ausencia"], row["estado"], row["extrator_versao"])
+        for row in app.execute(
+            """SELECT e.chave_natural AS cnpj, o.valor, o.ausencia, o.estado, o.extrator_versao
+               FROM observation o JOIN entity e ON e.id = o.entity_id
+               WHERE o.atributo = 'dominio_email' AND o.fonte = 'receita_cnpj'
+                 AND (%s::bigint IS NULL OR o.ingestion_run_id = %s::bigint)""",
+            (run_id, run_id),
+        )
+    }
+
+
+def _establishments_with_email(addresses):
+    rows = []
+    for index, email in enumerate(addresses, 1):
+        row = _establishment(order=f"{index:04d}")
+        row[27] = email
+        rows.append(row)
+    return rows
+
+
+def _company_with_nature(basic=BASIC, nature="2062"):
+    row = _company(basic)
+    row[2] = nature
+    return row
+
+
+def test_33_f107e_sanitiza_email_e_grava_so_dominio_ou_ausencia(scenario, capsys):
+    app, fetcher, storage, workdir, _, run = scenario
+    too_long = ".".join(["a" * 63] * 4 + ["br"])
+    inputs = [
+        ("PRIV_LOCAL_01@alias@SUB.EMPRESA.EXAMPLE.", "@empresa.example"),
+        ("PRIV_LOCAL_02@gmail.com", "@-"),
+        ("PRIV_LOCAL_03@portal.uol.com.br", "@-"),
+        ("PRIV_LOCAL_04@-empresa.example", "@-"),
+        ("PRIV_LOCAL_05@empresa-.example", "@-"),
+        ("PRIV_LOCAL_06@empresa.c0m", "@-"),
+        ("PRIV_LOCAL_07@empresa", "@-"),
+        ("PRIV_LOCAL_08@empresa..example", "@-"),
+        ("PRIV_LOCAL_09@id12345678901.example", "@-"),
+        ("PRIV_LOCAL_10@" + too_long, "@-"),
+        ("PRIV_LOCAL_11_SEM_ARROBA", "@-"),
+        ("PRIV_LOCAL_12@id1234567890.example", "@id1234567890.example"),
+        ("", "@"),
+    ]
+    rows = _establishments_with_email(raw for raw, _ in inputs)
+    fetcher.months[NOV] = _month(establishments=rows, companies=[_company_with_nature()])
+    report = run()
+    kept = ["empresa.example", "id1234567890.example"]
+    counters = {"mantidos": len(kept), "descartados": 10, "sem_email": 1, "pessoa_natural": 0,
+                "compartilhados": 0}
+    assert report["dominios_email"] == counters
+    persisted_report = (workdir / NOV / "relatorio.json").read_text(encoding="utf-8")
+    assert json.loads(persisted_report)["dominios_email"] == counters
+    captured = capsys.readouterr()
+    for domain in kept:
+        assert domain not in json.dumps(report)
+        assert domain not in persisted_report
+        assert domain not in captured.out
+
+    filtered = [
+        row for file in _filtered(storage) for row in file if len(row) == 30
+    ]
+    assert {row[1]: row[27] for row in filtered} == {
+        row[1]: marker for row, (_, marker) in zip(rows, inputs)
+    }
+    assert all(row[21:27] == [""] * 6 for row in filtered)
+    facts = {}
+    for row, (_, marker) in zip(rows, inputs):
+        key = "".join(row[:3])
+        value = marker[1:] if marker not in ("@", "@-") else None
+        absence = {"@": "nao_informado", "@-": "removido"}.get(marker)
+        facts[key] = (value, absence, "provavel", EXPECTED_EXTRACTOR)
+    assert _email_facts(app) == facts
+    assert app.execute(
+        "SELECT DISTINCT estado FROM observation WHERE atributo <> 'dominio_email'"
+    ).fetchall() == [{"estado": "confirmado"}]
+    _assert_no_sensitive_content(
+        app, storage, workdir, report, captured,
+        ("PRIV_LOCAL_", PHONE, "700987655", "700987656"),
+    )
+
+
+def test_34_f107e_releitura_preserva_marcadores_e_recorte_antigo_sem_fato(scenario, offline):
+    app, fetcher, _, workdir, _, _ = scenario
+    storage, replay = offline
+    markers = ["", "@", "@-", "@empresa.example", "@portal.uol.com.br", "@*"]
+    rows = _establishments_with_email(markers)
+    for row in rows:
+        row[4] = row[4].replace("\x00", "")
+    hashes, _ = _seed_legacy_recorte(storage, workdir, legacy=True, establishments=rows,
+                                      companies=[_company_with_nature()])
+    original = storage.get(hashes["Estabelecimentos0.zip"])
+    report = replay()
+    assert report["bytes_trafegados"] == 0
+    assert fetcher.attempts == fetcher.listings == {}
+    keys = ["".join(row[:3]) for row in rows]
+    assert _email_facts(app) == {
+        keys[1]: (None, "nao_informado", "provavel", EXPECTED_EXTRACTOR),
+        keys[2]: (None, "removido", "provavel", EXPECTED_EXTRACTOR),
+        keys[3]: ("empresa.example", None, "provavel", EXPECTED_EXTRACTOR),
+        keys[4]: (None, "removido", "provavel", EXPECTED_EXTRACTOR),
+        keys[5]: ("compartilhado", None, "nao_aplicavel", EXPECTED_EXTRACTOR),
+    }
+    assert sum(report["dominios_email"].values()) == report["estabelecimentos_sao_carlos"] == len(rows)
+    assert len(_presence(app, keys[0])) == 1
+    assert storage.get(hashes["Estabelecimentos0.zip"]) == original
+    tables = ("ingestion_run", "snapshot", "observation")
+    before_counts = {table: _count(app, table) for table in tables}
+    before_objects = list(storage.objects(_manifest_group(NOV)))
+    assert replay()["status"] == "ja_publicado"
+    assert {table: _count(app, table) for table in tables} == before_counts
+    assert list(storage.objects(_manifest_group(NOV))) == before_objects
+
+
+@pytest.mark.parametrize("missing", [True, False], ids=["ausente", "sem-dominios"])
+def test_35_f107e_lista_indisponivel_falha_sem_publicar(scenario, monkeypatch, missing):
+    from ics.importers import cnpj
+
+    app, fetcher, storage, workdir, _, run = scenario
+    raw = "PRIV_LISTA_AUSENTE@empresa.example"
+    fetcher.months[NOV] = _month(establishments=_establishments_with_email([raw]))
+    path_open = Path.open
+    consulted = []
+
+    def read_rules(path, mode="r", *args, **kwargs):
+        if path.name != "email_dominios_livres.txt":
+            return path_open(path, mode, *args, **kwargs)
+        consulted.append(path)
+        if missing:
+            raise FileNotFoundError(path)
+        return io.BytesIO(b"# sem dominios\n") if "b" in mode else io.StringIO("# sem dominios\n")
+
+    try:
+        with monkeypatch.context() as isolated:
+            isolated.setattr(Path, "open", read_rules)
+            try:
+                importlib.reload(cnpj)
+                _must_fail(run)
+            except (ValueError, RuntimeError, OSError) as error:
+                assert re.search(r"email|lista|dom.nio", str(error), re.IGNORECASE)
+    finally:
+        importlib.reload(cnpj)
+    assert consulted
+    assert _published(app) == []
+    assert _email_facts(app) == {}
+    assert not any(group.startswith("receita/sao-carlos/") for group, _, _ in storage.writes)
+    assert not list(workdir.rglob("*.csv.gz"))
+
+
+def _read_recorte(data):
+    return list(csv.reader(io.StringIO(gzip.decompress(data).decode("latin-1")), delimiter=";"))
+
+
+def _verified_recortes(storage, workdir, month):
+    entries = _manifest_files(_latest_archive_manifest(storage, month))
+    result = {}
+    for name in REQUIRED:
+        stem = Path(name).stem
+        cache = (workdir / month / f"{stem}.csv.gz").read_bytes()
+        marker = json.loads((workdir / month / f"{stem}.json").read_text(encoding="utf-8"))
+        expected_hash = hashlib.sha256(cache).hexdigest()
+        assert marker["recorte_sha256"] == entries[name]["recorte_sha256"] == expected_hash, name
+        assert storage.get(expected_hash) == cache, name
+        result[name] = cache
+    return result
+
+
+def test_36_emenda1_naturais_e_compartilhados_nao_vazam_apos_o_mes(scenario, capsys):
+    app, fetcher, storage, workdir, _, run = scenario
+    retained = "exato-tres.example"
+    shared = "quatro-compartilhado.example"
+    natural_2135 = "privado-2135.example"
+    natural_4xxx = "privado-4xxx.example"
+    missing_company = "empresa-ausente.example"
+    # O quarto básico do domínio compartilhado entrou no recorte em novembro e depois mudou de município.
+    known = _establishment("SH000004", order="0001")
+    known[27] = ""
+    fetcher.months[NOV] = _month(establishments=[known], companies=[_company_with_nature("SH000004")])
+    run()
+
+    cases = [
+        ("EX000001", "0001", "7079", "loja." + retained, "2062", "@" + retained),
+        ("EX000001", "0002", "7079", retained, "2062", "@" + retained),
+        ("EX000002", "0001", "7079", retained, "2062", "@" + retained),
+        ("EX000003", "0001", "7079", retained, "2062", "@" + retained),
+        ("SH000001", "0001", "7079", "loja." + shared, "2062", "@*"),
+        ("SH000002", "0001", "7079", shared, "2062", "@*"),
+        ("SH000003", "0001", "7079", shared, "2135", "@-"),
+        ("SH000004", "0001", "1234", shared, "2062", "@*"),
+        ("NA000001", "0001", "7079", natural_2135, "2135", "@-"),
+        ("NA000002", "0001", "7079", natural_4xxx, "4014", "@-"),
+        ("NA000003", "0001", "7079", missing_company, None, "@-"),
+    ]
+    establishments, companies, expected = [], {}, {}
+    for basic, order, municipality, domain, nature, marker in cases:
+        row = _establishment(basic, order=order, municipality=municipality)
+        row[27] = f"PRIV_EMENDA_{basic}@{domain}"
+        establishments.append(row)
+        expected["".join(row[:3])] = marker
+        if nature:
+            companies[basic] = _company_with_nature(basic, nature)
+    fetcher.months[DEC] = _month(
+        DEC_REF, establishments=establishments, companies=list(companies.values()), simples=[],
+    )
+    report = run(DEC)
+    counts = report["dominios_email"]
+    assert counts == {"mantidos": 4, "descartados": 0, "sem_email": 0,
+                      "pessoa_natural": 4, "compartilhados": 3}
+    assert report["fora_do_territorio"] == 1
+    assert sum(counts.values()) == report["estabelecimentos_sao_carlos"] + report["fora_do_territorio"] == len(cases)
+    recortes = _verified_recortes(storage, workdir, DEC)
+    assert {
+        "".join(row[:3]): row[27] for name, data in recortes.items()
+        if name.startswith("Estabelecimentos") for row in _read_recorte(data)
+    } == expected
+    facts = {
+        "@-": (None, "removido", "provavel", EXPECTED_EXTRACTOR),
+        "@*": ("compartilhado", None, "nao_aplicavel", EXPECTED_EXTRACTOR),
+        "@" + retained: (retained, None, "provavel", EXPECTED_EXTRACTOR),
+    }
+    assert _email_facts(app, report["run_id"]) == {key: facts[marker] for key, marker in expected.items()}
+    _assert_no_sensitive_content(
+        app, storage, workdir, report, capsys.readouterr(),
+        (shared, natural_2135, natural_4xxx, missing_company, "PRIV_EMENDA_"),
+    )
+
+
+def test_37_emenda1_psl_normaliza_idn_e_aplica_curinga_e_excecao(scenario, capsys):
+    from ics.importers import cnpj
+
+    app, fetcher, storage, workdir, _, run = scenario
+    cases = [
+        ("SUB.CAFÉ.COM.BR.", "@xn--caf-dma.com.br"),
+        ("sub.XN--CAF-DMA.COM.BR", "@xn--caf-dma.com.br"),
+        ("x.empresateste.xn--55qx5d.cn", "@empresateste.xn--55qx5d.cn"),
+        ("a.b.z.ck", "@b.z.ck"),
+        ("a.b.www.ck", "@www.ck"),
+        ("z.ck", "@-"),
+        ("com.br", "@-"),
+        ("PORTAL.EMPRESA.COM.BR", "@empresa.com.br"),
+        ("mais.gmail.com", "@-"),
+    ]
+    rows = _establishments_with_email(f"PRIV_PSL_{i}@{domain}" for i, (domain, _) in enumerate(cases))
+    fetcher.months[NOV] = _month(establishments=rows, companies=[_company_with_nature()])
+    report = run()
+    policy = cnpj.load_free_email_domains(), cnpj.load_public_suffixes()
+    assert cnpj.sanitize_email("local@SUB.CAFE\u0301.COM.BR", policy, raw=True) == "@xn--caf-dma.com.br"
+    expected = {"".join(row[:3]): marker for row, (_, marker) in zip(rows, cases)}
+    recortes = _verified_recortes(storage, workdir, NOV)
+    assert {"".join(row[:3]): row[27] for row in _read_recorte(recortes["Estabelecimentos0.zip"])} == expected
+    assert _email_facts(app) == {
+        key: (marker[1:], None, "provavel", EXPECTED_EXTRACTOR) if marker != "@-"
+        else (None, "removido", "provavel", EXPECTED_EXTRACTOR)
+        for key, marker in expected.items()
+    }
+    counts = report["dominios_email"]
+    assert (counts["mantidos"], counts["descartados"], sum(counts.values())) == (6, 3, len(cases))
+    assert sum(counts.values()) == report["estabelecimentos_sao_carlos"]
+    _assert_no_sensitive_content(app, storage, workdir, report, capsys.readouterr(), ("PRIV_PSL_",))
+
+
+@pytest.mark.parametrize("content", [None, "// sem regras\n", "!com\n"],
+                         ids=["ausente", "vazia", "excecao-invalida"])
+def test_38_emenda1_psl_indisponivel_falha_sem_publicacao(scenario, monkeypatch, tmp_path, content):
+    from ics.importers import cnpj
+
+    app, fetcher, storage, workdir, _, run = scenario
+    path = tmp_path / "public_suffix_list.dat"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(cnpj, "PUBLIC_SUFFIX_LIST_PATH", path)
+    fetcher.months[NOV] = _month(companies=[_company_with_nature()])
+
+    with pytest.raises(RuntimeError, match="public_suffix_list.dat"):
+        run()
+    assert _published(app) == []
+    assert _email_facts(app) == {}
+    assert app.execute("SELECT estado FROM ingestion_run").fetchall() == [{"estado": "falhou"}]
+    assert not storage.writes
+    assert not list(workdir.rglob("*.csv.gz"))
+
+
+def test_39_emenda1_reinicio_entre_recortes_preserva_redacao_e_manifesto(
+    scenario, cluster, monkeypatch, tmp_path, capsys,
+):
+    from ics.importers import cnpj
+
+    app, fetcher, storage, workdir, _, run = scenario
+    domain = "reinicio-compartilhado.example"
+    basics = [f"RI{index:06d}" for index in range(1, 5)]
+    rows = [_establishment(basic) for basic in basics]
+    for row in rows:
+        row[27] = f"PRIV_REINICIO@{domain}"
+    files = _month(establishments=rows[:2], companies=[_company_with_nature(basic) for basic in basics])
+    files["Estabelecimentos1.zip"] = _zip("K3241.K03200Y1.D61113.ESTABELE", rows[2:])
+    fetcher.months[NOV] = files
+
+    save = cnpj.save_json
+
+    def stop_between_files(path, value):
+        save(path, value)
+        if path.name == "Estabelecimentos0.json" and (path.parent / ".redacao-email.json").is_file():
+            raise RuntimeError("interrupção sintética entre recortes")
+
+    with monkeypatch.context() as isolated:
+        isolated.setattr(cnpj, "save_json", stop_between_files)
+        with pytest.raises(RuntimeError, match="interrupção sintética entre recortes"):
+            run()
+    assert _published(app) == []
+    assert not storage.writes
+    assert fetcher.completed == Counter({(NOV, name): 1 for name in REQUIRED})
+    folder = workdir / NOV
+    assert {row[27] for row in _read_recorte((folder / "Estabelecimentos0.csv.gz").read_bytes())} == {"@*"}
+    assert {row[27] for row in _read_recorte((folder / "Estabelecimentos1.csv.gz").read_bytes())} == {"@" + domain}
+    attempts = fetcher.attempts.copy()
+    resumed = run()
+    assert fetcher.attempts == attempts
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+    resumed_recortes = _verified_recortes(storage, workdir, NOV)
+    resumed_facts = _email_facts(app)
+    assert resumed_facts == {
+        "".join(row[:3]): ("compartilhado", None, "nao_aplicavel", EXPECTED_EXTRACTOR) for row in rows
+    }
+    assert sum(resumed["dominios_email"].values()) == len(rows)
+    _assert_no_sensitive_content(
+        app, storage, workdir, resumed, capsys.readouterr(), (domain, "PRIV_REINICIO"),
+    )
+
+    _, connect = cluster
+    with connect("postgres", "test_admin") as admin:
+        admin.execute("CREATE DATABASE importer_redacao_probe TEMPLATE temporal_template OWNER dev_owner")
+    baseline_fetcher, baseline_storage = _Fetcher(), _Storage()
+    baseline_fetcher.months[NOV] = files
+    baseline_workdir = tmp_path / "redacao-sem-interrupcao"
+    with connect("importer_redacao_probe", "dev_app") as baseline_app:
+        baseline = cnpj.main(
+            ["--env", "dev", "--mes", NOV], fetcher=baseline_fetcher, storage=baseline_storage,
+            conn=baseline_app, workdir=baseline_workdir, sleep=lambda _: pytest.fail("espera inesperada"),
+        )
+        assert _email_facts(baseline_app) == resumed_facts
+    assert baseline["dominios_email"] == resumed["dominios_email"]
+    assert _verified_recortes(baseline_storage, baseline_workdir, NOV) == resumed_recortes
+    assert _latest_archive_manifest(baseline_storage) == _latest_archive_manifest(storage)
+
+
+def test_40_emenda1_territorio_e_classificador_nao_consumem_dominio_email():
+    for path in (ROOT / "ics" / "classify.py", ROOT / "ics" / "geo" / "territorio.py"):
+        assert "dominio_email" not in path.read_text(encoding="utf-8"), path

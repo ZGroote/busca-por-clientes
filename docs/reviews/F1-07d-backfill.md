@@ -16,3 +16,13 @@ Ressalvas:
 Blocos: 2023-05..2024-02, 2024-03..2024-12, 2025-01..2025-10, 2025-11..2026-08, 2026-09..2026-11. Retomada: `C:\ics\state\import\dev\b4-retomar.txt`.
 
 Primeiro mês (2023-05): publicado; 2.795 s; 5,45 GB baixados e 5,45 GB enviados; 21/21 originais `ok`; envio efetivo 2,56 MB/s (749 s bloqueado no envio); banco 704 MiB; HOT 29 MB. Recortes antigos de 2023-05: 6 removidos (15 idênticos ao novo), registrados em `C:\ics\evidence\dev\audit.jsonl`.
+
+Espera por limite (verificado em 2026-12-03 13:19 no registro do `ics.fetch`): 120 requisições `receita_cnpj` nas últimas 24 h = `rpd` da ADR-010. 2023-06 parou após `Estabelecimentos0.zip` (12:25); o importador dorme até a primeira vaga, 04/12 05:48, e segue sozinho. Sem 403, sem envio pendente. Nenhum ajuste de limite.
+
+Meses 2023-05, 06 e 07 publicados (`cnpj-v3`): 93.086 / 93.593 / 94.161 estabelecimentos de São Carlos (41.505 / 41.772 / 42.116 ativos); 2.795 / 2.380 / 3.046 s; 1.382.424 / 10.506 / 11.276 observações novas; banco 704 → 1.144 MiB; nenhum envio pendente, 0 bloqueios. Recortes antigos de 2023-06 (5) e 2023-07 (6) removidos com auditoria.
+
+Troca para `cnpj-v4` (F1-07e + emenda 1) após a publicação de 2023-07 (15:10), cópia congelada `C:\ics\run\b4-v4`. 2023-05..07 ficam sem `dominio_email`.
+
+**Parado em 2023-08 (2026-12-03 15:38), aguardando decisão do Maestro.** `Estabelecimentos6.zip` falha com "Deflate ZIP truncado": a listagem oficial anuncia 57.465.785 bytes (irmãos ~345 MB), o mesmo tamanho e `sha256` em 6 downloads. `Estabelecimentos7.zip` também é curto (242.839.316). A mesma pasta tem `Estabelecimentos6-RF0819000032530.zip` (359.464.210) e `Estabelecimentos7-RF0819000032530.zip` (344.595.997), **não baixados nem verificados**. Sem 403/429/503. Parei de tentar; nada foi substituído ou pulado.
+
+Reinício em 2026-12-03 13:39:47 (ADR-010 revista, pedido do operador): `rpd` 120 → 600; `rpm=1`, `rph=30` e 60 s mantidos. Roda de cópia congelada do `HEAD` (`cnpj-v3`) em `C:\ics\run\b4-v3`, porque a árvore já tinha o `cnpj-v4` não testado. O iniciador `C:\ics\run\b4_run.py` volta a `rpd=120` ao primeiro 429/403/503 (regra testada em configuração temporária). Primeira requisição nova 13:40:48, 0 bloqueios. Retomada: `b4-retomar.txt`.
