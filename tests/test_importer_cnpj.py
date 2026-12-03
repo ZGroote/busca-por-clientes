@@ -1,0 +1,636 @@
+"""Contrato F1-07 com WebDAV sintético e PostgreSQL descartável."""
+
+import csv
+import gzip
+import hashlib
+import io
+import json
+import socket
+import struct
+import time
+import zipfile
+from collections import Counter
+from contextlib import contextmanager
+from datetime import date, datetime, timezone
+from email.message import Message
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
+
+import pytest
+from psycopg import sql
+
+from ics.fetch import FetchDeferred, FetchRestartRequired, Response, SourceSuspended, StreamResponse
+from test_schema_temporal import cluster  # noqa: F401
+
+
+BASE = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
+SOURCE = "receita_cnpj"
+NOV, DEC = "2026-11", "2026-12"
+NOV_REF, DEC_REF = date(2026, 11, 14), date(2026, 12, 14)
+BASIC = "AB12CD34"
+CNPJ = BASIC + "00A199"
+OUTSIDE = "XY12CD34"
+PHONE, EMAIL, QUALIFICATION, CPF = (
+    "700987654", "canario.contato@example.invalid", "QUALIFICACAO_CANARIO", "87654321987",
+)
+LAST_MODIFIED = "Sat, 14 Nov 2026 12:00:00 GMT"
+REQUIRED = [f"{kind}{index}.zip" for kind in ("Estabelecimentos", "Empresas")
+            for index in range(10)] + ["Simples.zip"]
+
+
+def _establishment(basic=BASIC, *, order="00A1", municipality="7079", street="Praça; do Café",
+                   status="02", status_date="20261007", start="20240117"):
+    return [
+        basic, order, "99", "1", 'Loja "Café"\x00', status, status_date, "00", "", "",
+        start, "5620104", "4729601,4711301,4729601", "PRAÇA", street, "12",
+        "Sala 2", "Centro", "13560000", "SP", municipality,
+        "16", PHONE, "17", "700987655", "18", "700987656", EMAIL, "", "",
+    ]
+
+
+def _company(basic=BASIC):
+    return [basic, f"Café Econômico {CPF}", "2135", QUALIFICATION, "9300,00", "01", ""]
+
+
+def _simple(basic=BASIC):
+    return [basic, "S", "20240820", "00000000", "N", "20240117", "20260509"]
+
+
+class _Unseekable(io.BytesIO):
+    def seekable(self):
+        return False
+
+    def seek(self, *_args):
+        raise io.UnsupportedOperation("stream")
+
+
+def _zip(name, rows, *, stored=False, descriptor=False):
+    csv_text = io.StringIO(newline="")
+    csv.writer(csv_text, delimiter=";", quoting=csv.QUOTE_ALL).writerows(rows)
+    output = _Unseekable() if descriptor else io.BytesIO()
+    info = zipfile.ZipInfo(name)
+    info.compress_type = zipfile.ZIP_STORED if stored else zipfile.ZIP_DEFLATED
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr(info, csv_text.getvalue().encode("latin-1"))
+    return output.getvalue()
+
+
+def _month(reference=NOV_REF, *, establishments=None, companies=None, simples=None):
+    tag = "D" + reference.strftime("%y%m%d")[1:]
+    prior_tag = "D" + reference.replace(day=reference.day - 1).strftime("%y%m%d")[1:]
+    rows = {
+        "Estabelecimentos0.zip": [_establishment()] if establishments is None else establishments,
+        "Empresas0.zip": [_company()] if companies is None else companies,
+        "Simples.zip": [_simple()] if simples is None else simples,
+    }
+    payloads = {}
+    for name in REQUIRED:
+        if name.startswith("Estabelecimentos"):
+            member = f"K3241.K03200Y{name[-5]}.{prior_tag}.ESTABELE"
+        elif name.startswith("Empresas"):
+            member = f"K3241.K03200Y{name[-5]}.{tag}.EMPRECSV"
+        else:
+            member = f"F.K03200$W.SIMPLES.CSV.{tag}"
+        payloads[name] = _zip(
+            member, rows.get(name, []), stored=name.startswith("Empresas"),
+            descriptor=name == "Simples.zip",
+        )
+    payloads["Socios0.zip"] = _zip(f"K3241.K03200Y0.{tag}.SOCIOCSV", [["NAO_BAIXAR_SOCIOS"]])
+    return payloads
+
+
+def _dav_listing(base, files):
+    root = ET.Element("{DAV:}multistatus")
+    for name, payload in [("", None), *files.items()]:
+        response = ET.SubElement(root, "{DAV:}response")
+        ET.SubElement(response, "{DAV:}href").text = urlsplit(base + name).path
+        propstat = ET.SubElement(response, "{DAV:}propstat")
+        prop = ET.SubElement(propstat, "{DAV:}prop")
+        resource = ET.SubElement(prop, "{DAV:}resourcetype")
+        if payload is None:
+            ET.SubElement(resource, "{DAV:}collection")
+        else:
+            ET.SubElement(prop, "{DAV:}getcontentlength").text = str(len(payload))
+            ET.SubElement(prop, "{DAV:}getlastmodified").text = LAST_MODIFIED
+        ET.SubElement(propstat, "{DAV:}status").text = "HTTP/1.1 200 OK"
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+class _Fetcher:
+    def __init__(self):
+        self.months = {}
+        self.listings = Counter()
+        self.attempts = Counter()
+        self.completed = Counter()
+        self.defer = set()
+        self.restart = set()
+        self.fail_at_distinct = None
+
+    def fetch(self, source_id, url, *, method):
+        assert source_id == SOURCE and method == "PROPFIND"
+        month = url.rstrip("/").rsplit("/", 1)[-1]
+        assert url == BASE + month + "/"
+        self.listings[month] += 1
+        body = _dav_listing(url, self.months[month])
+        return Response(207, Message(), body, hashlib.sha256(body).hexdigest(), datetime.now(timezone.utc))
+
+    @contextmanager
+    def fetch_stream(self, source_id, url):
+        assert source_id == SOURCE and url.startswith(BASE)
+        month, name = url.removeprefix(BASE).split("/")
+        assert name in REQUIRED, f"Download fora do recorte permitido: {name}"
+        key = month, name
+        self.attempts[key] += 1
+        if key in self.defer:
+            self.defer.remove(key)
+            raise FetchDeferred(source_id, time.time() + 1200)
+        if len(self.attempts) == self.fail_at_distinct:
+            raise SourceSuspended("interrupção sintética após 14 arquivos")
+        payload = self.months[month][name]
+        response = StreamResponse()
+        response.status = 200
+        response.headers = Message()
+        response.headers["Content-Length"] = str(len(payload))
+        response.headers["Last-Modified"] = LAST_MODIFIED
+
+        def blocks():
+            block_size = 1024 if len(payload) > 4096 else 19
+            for offset in range(0, len(payload), block_size):
+                yield payload[offset:offset + block_size]
+                if key in self.restart:
+                    self.restart.remove(key)
+                    response.mode = "restart_required"
+                    raise FetchRestartRequired("descarte parcial sintético")
+            response.sha256 = hashlib.sha256(payload).hexdigest()
+            response.size = len(payload)
+            self.completed[key] += 1
+
+        response._blocks = blocks()
+        try:
+            yield response
+        finally:
+            response._blocks.close()
+
+
+class _Storage:
+    def __init__(self):
+        self.writes = []
+
+    def put(self, data, *, group, reproducible):
+        assert isinstance(data, bytes)
+        self.writes.append((group, reproducible, data))
+        return hashlib.sha256(data).hexdigest()
+
+    def status(self):
+        return {"hot_bytes": sum(len(data) for _, _, data in self.writes), "should_pause": False}
+
+    def should_pause(self):
+        return False
+
+
+@pytest.fixture
+def importer():
+    from ics.importers.cnpj import main
+
+    return main
+
+
+@pytest.fixture
+def app(cluster, request):
+    _, connect = cluster
+    name = "importer_" + hashlib.sha256(request.node.nodeid.encode()).hexdigest()[:12]
+    with connect("postgres", "test_admin") as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE temporal_template OWNER dev_owner").format(
+            sql.Identifier(name),
+        ))
+    with connect(name, "dev_app") as conn:
+        yield conn
+
+
+@pytest.fixture
+def scenario(importer, app, tmp_path, monkeypatch):
+    def disallow_network(*_args, **_kwargs):
+        pytest.fail("O importador deve usar somente o fetcher sintético")
+
+    monkeypatch.setattr(socket.socket, "connect", disallow_network)
+    monkeypatch.setattr(socket.socket, "connect_ex", disallow_network)
+    fetcher, storage = _Fetcher(), _Storage()
+    workdir = tmp_path / "import"
+    sleeps = []
+
+    def run(month=NOV):
+        return importer(
+            ["--env", "dev", "--mes", month], fetcher=fetcher, storage=storage,
+            conn=app, workdir=workdir, sleep=sleeps.append,
+        )
+
+    return app, fetcher, storage, workdir, sleeps, run
+
+
+def _count(app, table):
+    return app.execute(sql.SQL("SELECT count(*) AS n FROM {}").format(sql.Identifier(table))).fetchone()["n"]
+
+
+def _facts(app, world):
+    return {
+        (row["chave_natural"], row["atributo"]): row
+        for row in app.execute(
+            """SELECT e.chave_natural, s.* FROM estado_em(%s) s JOIN entity e ON e.id = s.entity_id""",
+            (world,),
+        )
+    }
+
+
+def _presence(app, cnpj=CNPJ):
+    return app.execute(
+        """SELECT p.referencia, p.status FROM entity e
+           CROSS JOIN LATERAL presenca(e.id, %s) p
+           WHERE e.tipo = 'estabelecimento_cadastral' AND e.chave_natural = %s ORDER BY p.referencia""",
+        (SOURCE, cnpj),
+    ).fetchall()
+
+
+def _published(app):
+    return app.execute(
+        """SELECT s.referencia, s.layout_versao, s.manifesto_sha256
+           FROM snapshot s JOIN ingestion_run r ON r.id = s.ingestion_run_id
+           WHERE r.publicado_em IS NOT NULL ORDER BY s.referencia"""
+    ).fetchall()
+
+
+def _must_fail(run, month=NOV):
+    try:
+        report = run(month)
+    except (ValueError, RuntimeError, OSError, zipfile.BadZipFile):
+        return
+    assert report["status"] in {"falhou", "erro"}, report
+
+
+def _filtered(storage, month=NOV):
+    group = f"receita/sao-carlos/{month}"
+    return [
+        list(csv.reader(io.StringIO(gzip.decompress(data).decode("latin-1")), delimiter=";"))
+        for actual_group, reproducible, data in storage.writes if actual_group == group and reproducible
+    ]
+
+
+def _manifest(storage):
+    stored, = [
+        data for group, reproducible, data in storage.writes
+        if group == f"receita/manifesto/{NOV}" and not reproducible
+    ]
+    return stored, json.loads(stored)
+
+
+def test_01_filtra_municipio_e_cnpj_basico_nos_tres_tipos(scenario):
+    app, fetcher, storage, _, _, run = scenario
+    fetcher.months[NOV] = _month(
+        establishments=[_establishment(), _establishment(OUTSIDE, municipality="1234")],
+        companies=[_company(), _company(OUTSIDE)], simples=[_simple(), _simple(OUTSIDE)],
+    )
+    report = run()
+    files = {item["nome"]: item for item in report["arquivos"]}
+    for name in ("Estabelecimentos0.zip", "Empresas0.zip", "Simples.zip"):
+        assert (files[name]["linhas_lidas"], files[name]["linhas_mantidas"]) == (2, 1), name
+    entities = app.execute("SELECT tipo, chave_natural FROM entity ORDER BY tipo").fetchall()
+    assert entities == [
+        {"tipo": "estabelecimento_cadastral", "chave_natural": CNPJ},
+        {"tipo": "pessoa_juridica", "chave_natural": BASIC},
+    ]
+    filtered = _filtered(storage)
+    assert len(filtered) == len(REQUIRED)
+    rows = [row for file in filtered for row in file]
+    assert len(rows) == 3 and {row[0] for row in rows} == {BASIC}
+    assert report["estabelecimentos_sao_carlos"] == report["ativos"] == 1
+    assert report["baixados"] == report["outras_situacoes"] == report["empresas_ausentes"] == 0
+
+
+def test_02_minimizacao_em_banco_storage_workdir_e_relatorio(scenario, capsys):
+    app, fetcher, storage, workdir, _, run = scenario
+    fetcher.months[NOV] = _month(
+        establishments=[_establishment(), _establishment("AA00BB11", order="0002")],
+        companies=[_company(), ["AA00BB11", f"Outra Empresa {CPF}", "4014", QUALIFICATION, "0,00", "03", ""]],
+    )
+    report = run()
+    filtered = [row for file in _filtered(storage) for row in file]
+    establishments = [row for row in filtered if len(row) == 30]
+    companies = [row for row in filtered if len(row) == 7 and row[2] in {"2135", "4014"}]
+    assert len(establishments) == len(companies) == 2
+    assert all(row[21:28] == [""] * 7 for row in establishments)
+    assert all(row[3] == "" for row in companies)
+    reports = [json.dumps(report, default=str).encode(), capsys.readouterr().out.encode()]
+    assert (workdir / NOV / "relatorio.json").is_file()
+    blobs = reports + [data for _, _, data in storage.writes]
+    for path in workdir.rglob("*"):
+        if path.is_file():
+            blobs.append(str(path.relative_to(workdir)).encode())
+            blobs.append(path.read_bytes())
+    for table in ("entity", "observation", "verification", "ingestion_run", "snapshot", "establishment_seen"):
+        blobs.extend(row["json"].encode() for row in app.execute(
+            sql.SQL("SELECT to_jsonb(t)::text AS json FROM {} t").format(sql.Identifier(table))
+        ))
+    for blob in blobs:
+        contents = [blob]
+        if blob.startswith(b"\x1f\x8b"):
+            contents.append(gzip.decompress(blob))
+        if blob.startswith(b"PK\x03\x04"):
+            with zipfile.ZipFile(io.BytesIO(blob)) as archive:
+                contents.extend(archive.read(name) for name in archive.namelist())
+        for canary in (PHONE, EMAIL, QUALIFICATION, CPF, "700987655", "700987656"):
+            assert all(canary.encode() not in content for content in contents), canary
+
+
+def test_03_atributos_e_valores_em_estado_em(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _month()
+    run()
+    facts = {key: row["valor"] for key, row in _facts(app, NOV_REF).items()}
+    facts[BASIC, "razao_social"] = facts[BASIC, "razao_social"].strip()
+    company_id = app.execute("SELECT id FROM entity WHERE chave_natural = %s", (BASIC,)).fetchone()["id"]
+    expected = {
+        CNPJ: {
+            "matriz_filial": "1", "nome_fantasia": 'Loja "Café"', "situacao_cadastral": "02",
+            "motivo_situacao": "00", "data_inicio_atividade": "2024-01-17",
+            "cnae_principal": "5620104", "cnaes_secundarios": ["4711301", "4729601"],
+            "endereco": {"tipo_logradouro": "PRAÇA", "logradouro": "Praça; do Café", "numero": "12",
+                         "complemento": "Sala 2", "bairro": "Centro", "cep": "13560000",
+                         "municipio": "7079", "uf": "SP"},
+            "rel_pessoa_juridica": {"entity_id": company_id},
+        },
+        BASIC: {
+            "razao_social": "Café Econômico", "natureza_juridica": "2135", "porte": "01",
+            "pessoa_natural_relacionada": True, "opcao_simples": True, "opcao_mei": False,
+        },
+    }
+    assert facts == {(key, attr): value for key, attrs in expected.items() for attr, value in attrs.items()}
+
+
+def test_04_reimportacao_do_mes_publicado_e_noop(scenario):
+    app, fetcher, storage, _, _, run = scenario
+    fetcher.months[NOV] = _month()
+    run()
+    tables = ("ingestion_run", "snapshot", "entity", "observation", "verification", "establishment_seen")
+    counts = {table: _count(app, table) for table in tables}
+    assert counts["snapshot"] == 1 and counts["observation"] > 0
+    attempts = fetcher.attempts.copy()
+    writes = list(storage.writes)
+    assert run()["status"] == "ja_publicado"
+    assert {table: _count(app, table) for table in tables} == counts
+    assert fetcher.attempts == attempts and storage.writes == writes
+
+
+def test_05_segundo_mes_sem_mudanca_so_confirma_presenca(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months.update({NOV: _month(), DEC: _month(DEC_REF)})
+    run()
+    count = _count(app, "observation")
+    assert count > 0
+    assert run(DEC)["observacoes_novas"] == 0
+    assert _count(app, "observation") == count
+    assert _count(app, "verification") == 0
+    assert _presence(app) == [{"referencia": ref, "status": "presente"} for ref in (NOV_REF, DEC_REF)]
+    assert _facts(app, DEC_REF)[(CNPJ, "endereco")]["ultima_confirmacao"] == DEC_REF
+
+
+def test_06_mudanca_de_municipio_mantem_cnpj_conhecido(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months.update({
+        NOV: _month(),
+        DEC: _month(DEC_REF, establishments=[_establishment(municipality="1234", street="Rua Nova")]),
+    })
+    run()
+    previous = _count(app, "observation")
+    assert run(DEC)["observacoes_novas"] == 1
+    assert _count(app, "observation") == previous + 1
+    assert [row["status"] for row in _presence(app)] == ["presente", "presente"]
+    assert _facts(app, NOV_REF)[(CNPJ, "endereco")]["valor"]["municipio"] == "7079"
+    address = _facts(app, DEC_REF)[(CNPJ, "endereco")]["valor"]
+    assert (address["logradouro"], address["municipio"]) == ("Rua Nova", "1234")
+
+
+def test_07_cnpj_ausente_nao_gera_observacao(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months.update({
+        NOV: _month(),
+        DEC: _month(DEC_REF, establishments=[], companies=[], simples=[]),
+    })
+    run()
+    previous = _count(app, "observation")
+    assert run(DEC)["observacoes_novas"] == 0
+    assert _count(app, "observation") == previous
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"},
+                               {"referencia": DEC_REF, "status": "ausente"}]
+    assert _facts(app, DEC_REF)[(CNPJ, "situacao_cadastral")]["valor"] == "02"
+
+
+def test_08_layout_errado_falha_lote_e_permite_reimportar(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _month(establishments=[_establishment(), _establishment()[:-1]])
+    _must_fail(run)
+    assert _published(app) == []
+    assert app.execute("SELECT estado FROM ingestion_run").fetchall() == [{"estado": "falhou"}]
+    fetcher.months[NOV] = _month()
+    run()
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
+
+
+@pytest.mark.parametrize("damage", ["truncado", "crc"])
+def test_09_zip_invalido_nao_publica(scenario, damage):
+    app, fetcher, storage, _, _, run = scenario
+    files = _month()
+    reader = bytearray(files["Estabelecimentos0.zip"])
+    if damage == "truncado":
+        compressed_size = struct.unpack_from("<I", reader, 18)[0]
+        name_size, extra_size = struct.unpack_from("<HH", reader, 26)
+        del reader[30 + name_size + extra_size + compressed_size // 2:]
+    else:
+        reader[14] ^= 1  # Altera o CRC local sem tocar no deflate.
+    files["Estabelecimentos0.zip"] = bytes(reader)
+    fetcher.months[NOV] = files
+    _must_fail(run)
+    assert _published(app) == []
+    assert _presence(app) == []
+    assert not any(row[0] == BASIC for rows in _filtered(storage) for row in rows)
+
+
+def test_10_retries_e_checkpoint_apos_interrupcao_no_15o_arquivo(scenario):
+    app, fetcher, _, _, sleeps, run = scenario
+    fetcher.months[NOV] = _month()
+    deferred = (NOV, "Estabelecimentos0.zip")
+    restarted = (NOV, "Estabelecimentos1.zip")
+    fetcher.defer.add(deferred)
+    fetcher.restart.add(restarted)
+    fetcher.fail_at_distinct = 15
+    with pytest.raises(SourceSuspended, match="14 arquivos"):
+        run()
+    assert _published(app) == []
+    assert len(sleeps) == 1 and 1100 < sleeps[0] <= 1201
+    assert fetcher.attempts[deferred] == fetcher.attempts[restarted] == 2
+    assert len(fetcher.completed) == 14
+    completed_attempts = {key: fetcher.attempts[key] for key in fetcher.completed}
+    fetcher.fail_at_distinct = None
+    run()
+    assert {key: fetcher.attempts[key] for key in completed_attempts} == completed_attempts
+    assert fetcher.completed == Counter({(NOV, name): 1 for name in REQUIRED})
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+
+
+def test_11_recusa_mes_anterior_ao_publicado(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months.update({NOV: _month(), DEC: _month(DEC_REF)})
+    run(DEC)
+    _must_fail(run, NOV)
+    assert [row["referencia"] for row in _published(app)] == [DEC_REF]
+
+
+def test_12_referencia_usa_maior_data_de_membro_e_rejeita_outro_mes(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _month()
+    fetcher.months[DEC] = _month(NOV_REF)
+    report = run()
+    assert str(report["referencia"]) == NOV_REF.isoformat()
+    (snapshot,) = _published(app)
+    assert (snapshot["referencia"], snapshot["layout_versao"]) == (NOV_REF, "receita-30-7-7")
+    _must_fail(run, DEC)
+    assert _published(app) == [snapshot]
+
+
+def test_13_data_efetiva_e_simples_ausente(scenario):
+    app, fetcher, _, _, _, run = scenario
+    missing = "AA00BB11"
+    fetcher.months[NOV] = _month(
+        establishments=[_establishment(status="08", start="17991231"), _establishment(missing, order="0002")],
+        companies=[_company()],
+    )
+    report = run()
+    assert (report["ativos"], report["baixados"], report["empresas_ausentes"]) == (1, 1, 1)
+    effective = date(2026, 10, 7)
+    before = _facts(app, date(2026, 10, 6))
+    assert (CNPJ, "situacao_cadastral") not in before
+    row = _facts(app, effective)[(CNPJ, "situacao_cadastral")]
+    assert (row["valor"], row["valido_desde_min"], row["valido_desde_max"]) == ("08", effective, effective)
+    facts = _facts(app, NOV_REF)
+    assert facts[(CNPJ, "data_inicio_atividade")]["ausencia"] == "nao_informado"
+    for attr, expected_value, expected_date in [
+        ("opcao_simples", True, date(2024, 8, 20)), ("opcao_mei", False, date(2026, 5, 9)),
+    ]:
+        option = facts[(BASIC, attr)]
+        assert (option["valor"], option["valido_desde_min"], option["valido_desde_max"]) == (
+            expected_value, expected_date, expected_date,
+        )
+        absent = facts[(missing, attr)]
+        assert (absent["valor"], absent["ausencia"]) == (None, "nao_informado")
+    assert (missing, "razao_social") not in facts
+
+
+def test_14_manifesto_nacional_tamanhos_e_sha256_do_stream(scenario):
+    app, fetcher, storage, _, _, run = scenario
+    files = _month()
+    fetcher.months[NOV] = files
+    report = run()
+    stored, manifest = _manifest(storage)
+    entries = manifest["arquivos"] if isinstance(manifest, dict) else manifest
+    if isinstance(entries, dict):
+        entries = entries.values()
+    by_url = {entry["url"]: entry for entry in entries}
+    assert set(by_url) == {f"{BASE}{NOV}/{name}" for name in files}
+    reports = {file["nome"]: file for file in report["arquivos"]}
+    for name, payload in files.items():
+        entry = by_url[f"{BASE}{NOV}/{name}"]
+        assert entry["last_modified"] == LAST_MODIFIED
+        assert entry.get("tamanho", entry.get("bytes")) == len(payload)
+        if name in REQUIRED:
+            digest = hashlib.sha256(payload).hexdigest()
+            assert entry["sha256"] == reports[name]["sha256"] == digest
+            assert reports[name]["bytes"] == len(payload)
+            assert fetcher.completed[NOV, name] == 1
+        else:
+            assert not entry.get("sha256")
+            assert (NOV, name) not in fetcher.attempts
+    assert _published(app)[0]["manifesto_sha256"] == hashlib.sha256(stored).hexdigest()
+
+
+def test_15_volume_importado_em_transacoes_limitadas(scenario):
+    app, fetcher, _, _, _, run = scenario
+    total = 2001
+    fetcher.months[NOV] = _month(
+        establishments=[_establishment(order=f"{index:04d}") for index in range(1, total + 1)],
+    )
+    report = run()
+    assert report["estabelecimentos_sao_carlos"] == total
+    assert _count(app, "establishment_seen") == total
+    assert _count(app, "entity") == total + 1
+    assert _count(app, "observation") == 9 * total + 6
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+
+
+def test_16_carga_interrompida_reusa_todos_os_arquivos(scenario, cluster, monkeypatch, tmp_path):
+    from ics.importers import cnpj
+
+    app, fetcher, _, _, _, run = scenario
+    total = 401
+    files = _month(establishments=[_establishment(order=f"{index:04d}") for index in range(1, total + 1)])
+    fetcher.months[NOV] = files
+    register_facts = cnpj.register_facts
+    calls = 0
+    fail_on = None
+
+    def register(cursor, facts, reference, run_id):
+        nonlocal calls
+        calls += 1
+        result = register_facts(cursor, facts, reference, run_id)
+        if calls == fail_on:
+            raise RuntimeError("Falha sintética no último lote de fatos")
+        return result
+
+    monkeypatch.setattr(cnpj, "register_facts", register)
+    # Mede o último lote em um banco independente, sem assumir detalhes do tamanho dos batches.
+    _, connect = cluster
+    with connect("postgres", "test_admin") as admin:
+        admin.execute("CREATE DATABASE importer_batch_probe TEMPLATE temporal_template OWNER dev_owner")
+    probe_fetcher = _Fetcher()
+    probe_fetcher.months[NOV] = files
+    with connect("importer_batch_probe", "dev_app") as probe:
+        cnpj.main(
+            ["--env", "dev", "--mes", NOV], fetcher=probe_fetcher, storage=_Storage(),
+            conn=probe, workdir=tmp_path / "batch-probe", sleep=lambda _: pytest.fail("Espera inesperada"),
+        )
+        assert [row["referencia"] for row in _published(probe)] == [NOV_REF]
+    assert calls >= 3
+    fail_on, calls = calls, 0
+
+    _must_fail(run)
+    assert calls == fail_on
+    assert _published(app) == []
+    assert app.execute("SELECT estado FROM ingestion_run").fetchall() == [{"estado": "falhou"}]
+    assert 0 < _count(app, "observation") < 9 * total + 6
+    assert fetcher.completed == Counter({(NOV, name): 1 for name in REQUIRED})
+    attempts = fetcher.attempts.copy()
+
+    fail_on = None
+    report = run()
+    assert fetcher.attempts == attempts
+    assert (report["estabelecimentos_sao_carlos"], report["ativos"], report["observacoes_novas"]) == (
+        total, total, 9 * total + 6,
+    )
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+    row = app.execute(
+        """SELECT count(*) AS total FROM establishment_seen e
+           JOIN snapshot s ON s.id = e.snapshot_id
+           JOIN ingestion_run r ON r.id = s.ingestion_run_id
+           WHERE r.publicado_em IS NOT NULL"""
+    ).fetchone()
+    assert row["total"] == total
+
+
+def test_17_mes_divergente_no_primeiro_arquivo_interrompe_download(scenario):
+    app, fetcher, _, _, _, run = scenario
+    files = _month()
+    files["Estabelecimentos0.zip"] = _zip(
+        "K3241.K03200Y0.D61214.ESTABELE", [_establishment()],
+    )
+    fetcher.months[NOV] = files
+    _must_fail(run)
+    assert fetcher.attempts == Counter({(NOV, "Estabelecimentos0.zip"): 1})
+    assert _published(app) == []

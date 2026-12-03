@@ -3,12 +3,13 @@
 
 # Dados Abertos CNPJ. Arquivos grandes exigem streaming.
 # https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm
+# Limites aprovados na ADR-010.
 [sources.receita_cnpj]
-enabled = false
+enabled = true
 allowed_hosts = ["arquivos.receitafederal.gov.br"]
 rpm = 1
-rph = 4
-rpd = 24
+rph = 30
+rpd = 120
 min_interval_s = 60
 timeout_s = 60
 max_retries = 1

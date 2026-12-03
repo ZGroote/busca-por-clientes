@@ -1,0 +1,791 @@
+"""Importação mensal do recorte CNPJ de São Carlos."""
+
+import argparse
+import csv
+import ctypes
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import struct
+import tempfile
+import time
+import zlib
+from contextlib import ExitStack, contextmanager
+from datetime import UTC, date, datetime
+from itertools import batched, chain
+from pathlib import Path
+from urllib.parse import quote, unquote, urlsplit
+from xml.etree import ElementTree
+
+import psycopg
+from psycopg.rows import tuple_row
+from psycopg.types.json import Jsonb
+
+from ics.fetch import FetchDeferred, FetchRestartRequired, Fetcher
+from ics.storage import StorageManager
+from ics.temporal import load_config, pertence_ao_recorte
+
+
+SOURCE = "receita_cnpj"
+BASE_URL = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
+LAYOUT = "receita-30-7-7"
+EXTRACTOR = "cnpj-v1"
+ESTAB = tuple(f"Estabelecimentos{i}.zip" for i in range(10))
+EMPRESAS = tuple(f"Empresas{i}.zip" for i in range(10))
+SIMPLES = "Simples.zip"
+FILES = ESTAB + EMPRESAS + (SIMPLES,)
+BLOCK = 65536
+BATCH = 200
+DAV = "{DAV:}"
+
+
+class ImportErrorCNPJ(RuntimeError):
+    pass
+
+
+class ZipError(ImportErrorCNPJ):
+    pass
+
+
+class ZipInput:
+    """Cursor com devolução de bytes lidos além do fim do membro."""
+
+    def __init__(self, chunks):
+        self.chunks = iter(chunks)
+        self.pending = b""
+
+    def block(self, size=BLOCK):
+        while not self.pending:
+            self.pending = next(self.chunks, None)
+            if self.pending is None:
+                self.pending = b""
+                return b""
+        head, self.pending = self.pending[:size], self.pending[size:]
+        return head
+
+    def take(self, size):
+        value = bytearray()
+        while len(value) < size:
+            block = self.block(size - len(value))
+            if not block:
+                raise ZipError("ZIP truncado")
+            value.extend(block)
+        return bytes(value)
+
+    def push(self, data):
+        self.pending = data + self.pending
+
+    def unpack(self, fmt):
+        return struct.unpack(fmt, self.take(struct.calcsize(fmt)))
+
+
+def zip64_values(extra, *values):
+    if 0xFFFFFFFF not in values:
+        return values
+    offset = 0
+    while offset + 4 <= len(extra):
+        kind, size = struct.unpack_from("<HH", extra, offset)
+        offset += 4
+        if offset + size > len(extra):
+            break
+        if kind == 1:
+            needed = values.count(0xFFFFFFFF) * 8
+            if size < needed:
+                break
+            ext = iter(struct.unpack_from("<" + "Q" * (needed // 8), extra, offset))
+            return tuple(next(ext) if value == 0xFFFFFFFF else value for value in values)
+        offset += size
+    raise ZipError("Campos ZIP64 incompletos")
+
+
+class ZipMember:
+    """Lê um ZIP de membro único, inclusive ZIP64 e descritores de dados."""
+
+    def __init__(self, stream):
+        self.source = ZipInput(stream)
+        sig, _, flags, method, _, _, crc, csize, size, nlen, xlen = self.source.unpack("<4s5H3I2H")
+        if sig != b"PK\x03\x04" or method not in (0, 8) or flags & ~0x080E:
+            raise ZipError("Cabeçalho ou método ZIP não suportado")
+        self.name = self.source.take(nlen)
+        self.flags, self.method, self.expected_crc = flags, method, crc
+        self.zip64 = 0xFFFFFFFF in (size, csize)
+        extra = self.source.take(xlen)
+        self.size, self.csize = zip64_values(extra, size, csize)
+        self.header_size = 30 + nlen + xlen
+        self.crc = self.read_size = self.read_csize = 0
+
+    def _descriptor(self, data):
+        fmt = "<IQQ" if self.zip64 else "<III"
+        return struct.unpack(fmt, data)
+
+    def _stored_unknown(self):
+        # Em STORE sem tamanho local, o diretório central delimita o descritor.
+        tail = b""
+        descriptor_size = 20 if self.zip64 else 12
+        keep = descriptor_size + 7
+        while data := self.source.block():
+            data = tail + data
+            pos = data.find(b"PK\x01\x02", descriptor_size)
+            while pos >= 0:
+                start = pos - descriptor_size
+                if start >= 4 and data[start - 4:start] == b"PK\x07\x08":
+                    start -= 4
+                prefix = data[:start]
+                crc, csize, size = self._descriptor(data[pos - descriptor_size:pos])
+                if (size == csize == self.read_size + len(prefix)
+                        and crc == zlib.crc32(prefix, self.crc)):
+                    self.source.push(data[start:])
+                    self.read_csize += len(prefix)
+                    if prefix:
+                        yield prefix
+                    return
+                pos = data.find(b"PK\x01\x02", pos + 1)
+            ready = max(0, len(data) - keep)
+            if ready:
+                self.read_csize += ready
+                yield data[:ready]
+            tail = data[ready:]
+        raise ZipError("ZIP STORE sem descritor válido")
+
+    def _payload(self):
+        descriptor = bool(self.flags & 8)
+        bound = self.csize if self.csize or not descriptor else None
+        if self.method == 0:
+            if bound is None:
+                yield from self._stored_unknown()
+            else:
+                while self.read_csize < bound:
+                    block = self.source.take(min(BLOCK, bound - self.read_csize))
+                    self.read_csize += len(block)
+                    yield block
+            return
+
+        decoder = zlib.decompressobj(-15)
+        pending = b""
+        while not decoder.eof:
+            if not pending:
+                remaining = BLOCK if bound is None else min(BLOCK, bound - self.read_csize)
+                pending = self.source.block(remaining) if remaining else b""
+                if not pending:
+                    raise ZipError("Deflate ZIP truncado")
+            try:
+                plain = decoder.decompress(pending, BLOCK)
+            except zlib.error as error:
+                raise ZipError("Deflate ZIP inválido") from error
+            rest = decoder.unused_data if decoder.eof else decoder.unconsumed_tail
+            self.read_csize += len(pending) - len(rest)
+            pending = rest
+            if plain:
+                yield plain
+        if bound is not None and self.read_csize != bound:
+            raise ZipError("Tamanho compactado do ZIP divergente")
+        self.source.push(pending)
+
+    def blocks(self):
+        for data in self._payload():
+            self.crc = zlib.crc32(data, self.crc)
+            self.read_size += len(data)
+            yield data
+        expected = (self.crc, self.read_csize, self.read_size)
+        center_offset = self.header_size + self.read_csize
+        if self.flags & 8:
+            # A assinatura do descritor é opcional (e pode coincidir com o CRC).
+            length = 20 if self.zip64 else 12
+            data = self.source.take(length)
+            if self._descriptor(data) != expected:
+                if data[:4] != b"PK\x07\x08" or self._descriptor(data[4:] + self.source.take(4)) != expected:
+                    raise ZipError("CRC ou tamanho do descritor ZIP divergente")
+                length += 4
+            center_offset += length
+        elif (self.expected_crc, self.csize, self.size) != expected:
+            raise ZipError("CRC ou tamanho do ZIP divergente")
+        self._directory(expected, center_offset)
+
+    def _directory(self, expected, center_offset):
+        sig, _, _, flags, method, _, _, crc, csize, size, nlen, xlen, clen, disk, _, _, offset = (
+            self.source.unpack("<4s6H3I5H2I")
+        )
+        if sig != b"PK\x01\x02" or disk != 0 or (flags, method) != (self.flags, self.method):
+            raise ZipError("ZIP deve conter exatamente um membro compatível")
+        name = self.source.take(nlen)
+        size, csize, offset = zip64_values(self.source.take(xlen), size, csize, offset)
+        if name != self.name or offset != 0 or (crc, csize, size) != expected:
+            raise ZipError("Diretório central ZIP divergente")
+        self.source.take(clen)
+        center_size = 46 + nlen + xlen + clen
+        marker = self.source.take(4)
+        if marker == b"PK\x06\x06":
+            length, _, _, disk, cd_disk, local, total, cd_size, cd_offset = self.source.unpack("<Q2H2I4Q")
+            if (length < 44 or (disk, cd_disk, local, total, cd_size, cd_offset)
+                    != (0, 0, 1, 1, center_size, center_offset)):
+                raise ZipError("Diretório final ZIP64 divergente")
+            remaining = length - 44
+            while remaining:
+                step = min(remaining, BLOCK)
+                self.source.take(step)
+                remaining -= step
+            if self.source.unpack("<4sIQI") != (b"PK\x06\x07", 0, center_offset + center_size, 1):
+                raise ZipError("Localizador ZIP64 inválido")
+            marker = self.source.take(4)
+        disk, cd_disk, local, total, cd_size, cd_offset, comment = self.source.unpack("<4H2IH")
+        if (marker != b"PK\x05\x06" or disk or cd_disk or local != 1 or total != 1
+                or cd_size not in (center_size, 0xFFFFFFFF)
+                or cd_offset not in (center_offset, 0xFFFFFFFF)):
+            raise ZipError("ZIP deve terminar com exatamente um membro")
+        self.source.take(comment)
+        if self.source.block():
+            raise ZipError("Dados após o fim do ZIP")
+
+
+class CsvInput(io.RawIOBase):
+    def __init__(self, chunks):
+        self.source = ZipInput(chunks)
+
+    def readable(self):
+        return True
+
+    def readinto(self, target):
+        data = self.source.block(len(target)).replace(b"\x00", b"")
+        while not data:
+            block = self.source.block(len(target))
+            if not block:
+                return 0
+            data = block.replace(b"\x00", b"")
+        target[:len(data)] = data
+        return len(data)
+
+
+@contextmanager
+def atomic_file(path):
+    temp = tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete=False)
+    name = Path(temp.name)
+    try:
+        with temp:
+            yield temp
+        name.replace(path)
+    finally:
+        name.unlink(missing_ok=True)
+
+
+def json_bytes(value):
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+
+
+def save_json(path, value):
+    with atomic_file(path) as file:
+        file.write(json_bytes(value) + b"\n")
+
+
+def file_sha256(path):
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
+def wait_for_release(error, sleep):
+    sleep(max(0, (error.ready_at - datetime.now(UTC)).total_seconds()))
+
+
+def listing(fetcher, url, sleep):
+    while True:
+        try:
+            reply = fetcher.fetch(SOURCE, url, method="PROPFIND")
+            break
+        except FetchDeferred as error:
+            wait_for_release(error, sleep)
+    if reply.status != 207:
+        raise ImportErrorCNPJ(f"PROPFIND retornou HTTP {reply.status}")
+    try:
+        tree = ElementTree.fromstring(reply.body_bytes)
+    except ElementTree.ParseError as error:
+        raise ImportErrorCNPJ("Listagem WebDAV inválida") from error
+    entries = {}
+    for response in tree.findall(f"{DAV}response"):
+        if response.find(f".//{DAV}resourcetype/{DAV}collection") is not None:
+            continue
+        href = response.findtext(f"{DAV}href") or ""
+        path = unquote(urlsplit(href).path)
+        if not path or path.endswith("/"):
+            continue
+        name = path.rsplit("/", 1)[-1]
+        if name in (".", "..") or any(character in name for character in ("/", "\\", "\x00")):
+            raise ImportErrorCNPJ("Nome de arquivo inválido na listagem WebDAV")
+        properties = {}
+        for propstat in response.findall(f"{DAV}propstat"):
+            status = propstat.findtext(f"{DAV}status", "")
+            if status and "200" not in status.split()[1:2]:
+                continue
+            for prop in propstat.findall(f"{DAV}prop/*"):
+                properties[prop.tag] = prop.text
+        length = properties.get(f"{DAV}getcontentlength") or ""
+        modified = properties.get(f"{DAV}getlastmodified")
+        if not re.fullmatch(r"[0-9]{1,19}", length) or not modified:
+            raise ImportErrorCNPJ("Listagem com tamanho ou Last-Modified ausente/inválido")
+        entry = {"nome": name, "url": url + quote(name), "bytes": int(length), "last_modified": modified}
+        if name in entries and entries[name] != entry:
+            raise ImportErrorCNPJ("Listagem WebDAV contém entradas conflitantes")
+        entries[name] = entry
+    missing = [name for name in FILES if name not in entries]
+    if missing:
+        raise ImportErrorCNPJ("Arquivos obrigatórios ausentes: " + ", ".join(missing))
+    return entries, len(reply.body_bytes)
+
+
+def extraction_date(name, month):
+    found = re.search(rb"(?:^|[.])D([0-9])([0-9]{2})([0-9]{2})(?:[.]|$)", name)
+    if not found:
+        raise ZipError("Nome do membro ZIP sem data de extração")
+    digit, mon, day = map(int, found.groups())
+    expected = int(month[:4])
+    base = expected // 10 * 10 + digit
+    year = min((base - 10, base, base + 10), key=lambda value: abs(value - expected))
+    try:
+        reference = date(year, mon, day).isoformat()
+    except ValueError as error:
+        raise ZipError("Data de extração ZIP inválida") from error
+    if reference[:7] != month:
+        raise ZipError(f"Mês da data de extração {reference} diverge de {month}")
+    return reference
+
+
+def natural_person(natureza):
+    return natureza == "2135" or re.fullmatch(r"4[0-9]{3}", natureza) is not None
+
+
+def keep_and_minimize(row, establishments, company, known, basics):
+    if establishments:
+        if not pertence_ao_recorte(row[20], "".join(row[:3]), known):
+            return False
+        row[21:28] = [""] * 7
+    elif row[0] not in basics:
+        return False
+    elif company:
+        row[3:5] = ["", ""]
+        if natural_person(row[2]):
+            row[1] = re.sub(r"(?<![0-9])[0-9]{11}(?![0-9])", "", row[1]).strip()
+    return True
+
+
+def filter_zip(fetcher, entry, target, month, known, basics, traffic):
+    name = entry["nome"]
+    establishments, company = name in ESTAB, name in EMPRESAS
+    columns = 30 if establishments else 7
+
+    def counted(stream):
+        for block in stream:
+            traffic[0] += len(block)
+            yield block
+
+    with fetcher.fetch_stream(SOURCE, entry["url"]) as stream:
+        archive = ZipMember(counted(stream))
+        extracted = extraction_date(archive.name, month)
+        with atomic_file(target) as raw:
+            with gzip.GzipFile(fileobj=raw, filename="", mode="wb", mtime=0) as compressed, \
+                    io.TextIOWrapper(compressed, encoding="latin-1", newline="") as output, \
+                    io.TextIOWrapper(io.BufferedReader(CsvInput(archive.blocks())),
+                                     encoding="latin-1", newline="") as source:
+                writer = csv.writer(output, delimiter=";", quoting=csv.QUOTE_ALL)
+                read = kept = 0
+                try:
+                    for row in csv.reader(source, delimiter=";", strict=True):
+                        read += 1
+                        if len(row) != columns:
+                            raise ImportErrorCNPJ(f"{name}: linha {read} possui {len(row)} colunas, esperado {columns}")
+                        if keep_and_minimize(row, establishments, company, known, basics):
+                            writer.writerow(row)
+                            kept += 1
+                except csv.Error as error:
+                    raise ImportErrorCNPJ(f"{name}: CSV inválido após {read} linhas") from error
+            if stream.size != entry["bytes"] or not stream.sha256:
+                raise ImportErrorCNPJ(f"{name}: tamanho do stream diverge da listagem WebDAV")
+    return {**entry, "sha256": stream.sha256, "linhas_lidas": read,
+            "linhas_mantidas": kept, "data_membro": extracted}
+
+
+def recorte_rows(path):
+    with gzip.open(path, "rt", encoding="latin-1", newline="") as file:
+        yield from csv.reader(file, delimiter=";", strict=True)
+
+
+def set_fingerprint(values):
+    digest = hashlib.sha256()
+    for value in sorted(values):
+        digest.update(value.encode("utf-8") + b"\n")
+    return digest.hexdigest()
+
+
+def download_cache(fetcher, entries, folder, month, known, sleep, traffic):
+    listing_key = hashlib.sha256(json_bytes(entries)).hexdigest()
+    known_key = set_fingerprint(known)
+    basics = set()
+    selected = {}
+    for name in FILES:
+        target = folder / f"{Path(name).stem}.csv.gz"
+        marker = folder / f"{Path(name).stem}.json"
+        # shortcut: mude a versão do recorte em EXTRACTOR se a sanitização mudar.
+        context = {"listagem": listing_key, "conhecidos": known_key, "extrator": EXTRACTOR}
+        if name == EMPRESAS[0]:
+            basics_key = set_fingerprint(basics)
+        if name not in ESTAB:
+            context["basicos"] = basics_key
+        try:
+            cached = json.loads(marker.read_bytes())
+            if (cached["contexto"] != context
+                    or cached["data_membro"][:7] != month
+                    or cached["recorte_sha256"] != file_sha256(target)):
+                cached = None
+        except (OSError, ValueError, KeyError, TypeError):
+            cached = None
+        if cached is None:
+            restarts = 0
+            while True:
+                try:
+                    metadata = filter_zip(fetcher, entries[name], target, month, known, basics, traffic)
+                    break
+                except FetchDeferred as error:
+                    wait_for_release(error, sleep)
+                except FetchRestartRequired:
+                    if restarts == 2:
+                        raise
+                    restarts += 1
+            cached = {**metadata, "contexto": context, "recorte_sha256": file_sha256(target)}
+            save_json(marker, cached)
+        selected[name] = (target, cached)
+        if name in ESTAB:
+            basics.update(row[0] for row in recorte_rows(target))
+    return selected, basics
+
+
+def source_date(value):
+    if re.fullmatch(r"[0-9]{8}", value):
+        try:
+            parsed = date.fromisoformat(value)
+            if parsed.year >= 1800:
+                return parsed.isoformat()
+        except ValueError:
+            pass
+    return None
+
+
+def fact(entity, attribute, value, digest, *, effective=None, related=None):
+    missing = value is None or value == ""
+    return {"entity_id": entity, "atributo": attribute, "valor": None if missing else value,
+            "ausencia": "nao_informado" if missing and related is None else None,
+            "data_efetiva": effective, "relacao": related, "sha256": digest}
+
+
+def establishment_facts(row, entity, person, digest):
+    fields = ("tipo_logradouro", "logradouro", "numero", "complemento", "bairro", "cep", "uf", "municipio")
+    address = {key: value or None for key, value in zip(fields, row[13:21])}
+    values = {
+        "matriz_filial": row[3],
+        "nome_fantasia": row[4],
+        "motivo_situacao": row[7],
+        "data_inicio_atividade": source_date(row[10]),
+        "cnae_principal": row[11],
+        "cnaes_secundarios": sorted({value.strip() for value in row[12].split(",") if value.strip()}),
+        "endereco": address if any(address.values()) else None,
+    }
+    for attribute, value in values.items():
+        yield fact(entity, attribute, value, digest)
+    yield fact(entity, "situacao_cadastral", row[5], digest, effective=source_date(row[6]))
+    yield fact(entity, "rel_pessoa_juridica", None, digest, related=person)
+
+
+def company_facts(entity, company, simples, simples_digest):
+    if company is not None:
+        (name, nature, size), digest = company
+        for attribute, value in (("razao_social", name), ("natureza_juridica", nature), ("porte", size),
+                                 ("pessoa_natural_relacionada", natural_person(nature))):
+            yield fact(entity, attribute, value, digest)
+
+    for attribute, index in (("opcao_simples", 1), ("opcao_mei", 4)):
+        option = simples[index] if simples is not None else ""
+        flag = {"S": True, "N": False}.get(option)
+        effective = source_date(simples[index + (1 if flag else 2)]) if flag is not None else None
+        yield fact(entity, attribute, flag, simples_digest, effective=effective)
+
+
+def entity_ids(cursor, kind, keys):
+    cursor.execute(
+        """INSERT INTO public.entity (tipo, chave_natural)
+           SELECT %s, key FROM unnest(%s::text[]) AS keys(key)
+           ON CONFLICT (tipo, chave_natural) DO NOTHING""",
+        (kind, keys),
+    )
+    return dict(cursor.execute(
+        """SELECT chave_natural, id FROM public.entity
+           WHERE tipo = %s AND chave_natural = ANY(%s::text[])""",
+        (kind, keys),
+    ).fetchall())
+
+
+def register_facts(cursor, facts, reference, run_id):
+    return cursor.execute(
+        """SELECT count(result.observation_id)
+           FROM jsonb_to_recordset(%s::jsonb) AS f(
+               entity_id bigint, atributo text, valor jsonb, ausencia text,
+               data_efetiva date, relacao bigint, sha256 text
+           )
+           CROSS JOIN LATERAL public.registrar_observacao(
+               f.entity_id, f.atributo, f.valor, %s, %s::date, %s, %s, %s,
+               p_data_efetiva => f.data_efetiva, p_evidence_sha256 => f.sha256,
+               p_valor_entity_id => f.relacao, p_ausencia => f.ausencia
+           ) AS result""",
+        (Jsonb(facts), SOURCE, reference, run_id, LAYOUT, EXTRACTOR),
+    ).fetchone()[0]
+
+
+def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report):
+    companies = {}
+    for name in EMPRESAS:
+        path, metadata = selected[name]
+        for row in recorte_rows(path):
+            companies[row[0]] = ((row[1], row[2], row[5]), metadata["recorte_sha256"])
+    simples_path, simples_meta = selected[SIMPLES]
+    simples = {row[0]: row for row in recorte_rows(simples_path)}
+    report["empresas_ausentes"] = len(basics - companies.keys())
+    persons = {}
+    for batch in batched(sorted(basics), BATCH):
+        with conn.transaction():
+            ids = entity_ids(cursor, "pessoa_juridica", list(batch))
+            persons.update(ids)
+            facts = [item for key, entity in ids.items()
+                     for item in company_facts(entity, companies.get(key), simples.get(key),
+                                               simples_meta["recorte_sha256"])]
+            report["observacoes_novas"] += register_facts(cursor, facts, reference, run_id)
+
+    snapshot, = cursor.execute(
+        """INSERT INTO public.snapshot (fonte, referencia, layout_versao, manifesto_sha256,
+                                        obtido_em, cobertura, ingestion_run_id)
+           VALUES (%s, %s, %s, %s, clock_timestamp(), 'completa', %s) RETURNING id""",
+        (SOURCE, reference, LAYOUT, manifest_hash, run_id),
+    ).fetchone()
+    rows = chain.from_iterable(
+        ((row, meta["recorte_sha256"]) for row in recorte_rows(path))
+        for path, meta in (selected[name] for name in ESTAB)
+    )
+    for batch in batched(rows, BATCH):
+        with conn.transaction():
+            ids = entity_ids(cursor, "estabelecimento_cadastral", ["".join(row[:3]) for row, _ in batch])
+            facts = []
+            for row, digest in batch:
+                facts.extend(establishment_facts(row, ids["".join(row[:3])], persons[row[0]], digest))
+                if row[20] != "7079":
+                    report["fora_do_territorio"] += 1
+                    continue
+                report["estabelecimentos_sao_carlos"] += 1
+                bucket = {"02": "ativos", "08": "baixados"}.get(row[5], "outras_situacoes")
+                report[bucket] += 1
+            report["observacoes_novas"] += register_facts(cursor, facts, reference, run_id)
+            cursor.execute("""INSERT INTO public.establishment_seen (entity_id, snapshot_id)
+                            SELECT id, %s FROM unnest(%s::bigint[]) AS ids(id)""",
+                         (snapshot, list(ids.values())))
+
+
+def peak_memory():
+    if os.name == "nt":
+        class ProcessMemory(ctypes.Structure):
+            _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong)] + [
+                (name, ctypes.c_size_t) for name in (
+                    "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage", "QuotaPagedPoolUsage",
+                    "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage", "PagefileUsage", "PeakPagefileUsage",
+                )
+            ]
+
+        stats = ProcessMemory()
+        stats.cb = ctypes.sizeof(stats)
+        get_memory = ctypes.windll.psapi.GetProcessMemoryInfo
+        get_memory.argtypes = [ctypes.c_void_p, ctypes.POINTER(ProcessMemory), ctypes.c_ulong]
+        if get_memory(ctypes.c_void_p(-1), ctypes.byref(stats), stats.cb):
+            return stats.PeakWorkingSetSize
+    else:
+        import resource
+        import sys
+
+        size = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return size if sys.platform == "darwin" else size * 1024
+    return None
+
+
+def empty_report(month):
+    report = dict.fromkeys((
+        "estabelecimentos_sao_carlos", "ativos", "baixados", "outras_situacoes", "fora_do_territorio",
+        "empresas_ausentes", "observacoes_novas", "segundos", "bytes_trafegados", "hot_bytes",
+    ), 0)
+    return {**report, "mes": month, "referencia": None, "run_id": None,
+            "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory()}
+
+
+def import_month(conn, cursor, fetcher, storage, root, month, sleep, environment):
+    started = time.perf_counter()
+    report = empty_report(month)
+    published = cursor.execute(
+        """SELECT s.referencia, s.ingestion_run_id FROM public.snapshot s
+           JOIN public.ingestion_run r ON r.id = s.ingestion_run_id
+           WHERE s.fonte = %s AND s.cobertura <> 'lacuna' AND r.estado = 'concluida'
+                 AND r.publicado_em IS NOT NULL
+           ORDER BY s.referencia DESC LIMIT 1""",
+        (SOURCE,),
+    ).fetchone()
+    if published:
+        prior_month = published[0].isoformat()[:7]
+        if month == prior_month:
+            return {**report, "status": "ja_publicado", "referencia": published[0].isoformat(),
+                    "run_id": published[1]}
+        if month < prior_month:
+            already = cursor.execute(
+                """SELECT s.referencia, s.ingestion_run_id FROM public.snapshot s
+                   JOIN public.ingestion_run r ON r.id = s.ingestion_run_id
+                   WHERE s.fonte = %s AND s.cobertura <> 'lacuna' AND r.estado = 'concluida'
+                     AND r.publicado_em IS NOT NULL AND to_char(s.referencia, 'YYYY-MM') = %s
+                   ORDER BY s.referencia DESC LIMIT 1""",
+                (SOURCE, month),
+            ).fetchone()
+            if already:
+                return {**report, "status": "ja_publicado", "referencia": already[0].isoformat(),
+                        "run_id": already[1]}
+            raise ImportErrorCNPJ(f"{month}: já existe mês posterior publicado ({prior_month})")
+
+    if storage is None:
+        os.environ.setdefault("ICS_STORAGE_ROOT", str(Path(r"C:\ics\evidence") / environment))
+        storage = StorageManager()
+    folder = root / month
+    folder.mkdir(parents=True, exist_ok=True)
+    url = f"{BASE_URL}{month}/"
+    with conn.transaction():
+        load_config(conn)
+        cursor.execute(
+            """UPDATE public.ingestion_run SET estado = 'falhou', erro = 'Retomada do mês'
+               WHERE fonte = %s AND url = %s AND estado = 'em_andamento'""",
+            (SOURCE, url),
+        )
+        run_id, = cursor.execute(
+            """INSERT INTO public.ingestion_run (fonte, url, metodo, versao_codigo, versao_schema)
+               VALUES (%s, %s, 'PROPFIND+GET', %s, %s) RETURNING id""",
+            (SOURCE, url, EXTRACTOR, LAYOUT),
+        ).fetchone()
+    report["run_id"] = run_id
+    traffic = [0]
+    try:
+        entries, listing_bytes = listing(fetcher, url, sleep)
+        traffic[0] += listing_bytes
+        known = {key for key, in cursor.execute(
+            """SELECT DISTINCT e.chave_natural
+               FROM public.establishment_seen seen
+               JOIN public.entity e ON e.id = seen.entity_id
+               JOIN public.snapshot s ON s.id = seen.snapshot_id
+               JOIN public.ingestion_run r ON r.id = s.ingestion_run_id
+               WHERE e.tipo = 'estabelecimento_cadastral' AND s.cobertura <> 'lacuna'
+                 AND r.estado = 'concluida' AND r.publicado_em IS NOT NULL"""
+        )}
+        selected, basics = download_cache(fetcher, entries, folder, month, known, sleep, traffic)
+        reference = max(meta["data_membro"] for _, meta in selected.values())
+        report["referencia"] = reference
+        artifact_bytes = 0
+        for name, (path, meta) in selected.items():
+            body = path.read_bytes()
+            storage.put(body, group=f"receita/sao-carlos/{month}", reproducible=True)
+            artifact_bytes += len(body)
+            report["arquivos"].append({key: meta[key] for key in (
+                "nome", "linhas_lidas", "linhas_mantidas", "bytes", "sha256",
+            )})
+        manifest = {"mes": month, "referencia": reference, "arquivos": [
+            {**entry, "sha256": selected[name][1]["sha256"] if name in selected else None}
+            for name, entry in sorted(entries.items())
+        ]}
+        body = json_bytes(manifest)
+        manifest_hash = hashlib.sha256(body).hexdigest()
+        storage.put(body, group=f"receita/manifesto/{month}", reproducible=False)
+        artifact_bytes += len(body)
+        stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report)
+        report["hot_bytes"] = storage.status()["hot_bytes"] if hasattr(storage, "status") else artifact_bytes
+        cursor.execute("UPDATE public.ingestion_run SET bytes = %s, sha256_origem = %s WHERE id = %s",
+                     (traffic[0], manifest_hash, run_id))
+        with conn.transaction():
+            cursor.execute("SELECT public.publicar_lote(%s)", (run_id,))
+    except (Exception, KeyboardInterrupt) as error:
+        cursor.execute("UPDATE public.ingestion_run SET estado = 'falhou', erro = %s, bytes = %s WHERE id = %s",
+                     (type(error).__name__, traffic[0], run_id))
+        raise
+
+    report.update(segundos=round(time.perf_counter() - started, 3),
+                  bytes_trafegados=traffic[0], pico_ram_bytes=peak_memory())
+    save_json(folder / "relatorio.json", report)
+    return report
+
+
+def months_between(first, last):
+    values = []
+    for value in (first, last):
+        if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", value) or value[:4] == "0000":
+            raise ValueError("Use AAAA-MM")
+        values.append(int(value[:4]) * 12 + int(value[5:]) - 1)
+    start, end = values
+    if start > end:
+        raise ValueError("--desde deve ser anterior ou igual a --ate")
+    for month in range(start, end + 1):
+        year, index = divmod(month, 12)
+        yield f"{year:04d}-{index + 1:02d}"
+
+
+def app_connection(environment):
+    directory = Path(os.environ.get("ICS_SECRETS_DIR", r"C:\ics\secrets"))
+    keys = {"PGHOST": "host", "PGPORT": "port", "PGUSER": "user",
+            "PGDATABASE": "dbname", "PGPASSWORD": "password"}
+    options = {}
+    for line in (directory / f".env.{environment}.app").read_text(encoding="utf-8-sig").splitlines():
+        key, separator, value = line.partition("=")
+        name = keys.get(key.strip())
+        if separator and name is not None:
+            if name in options:
+                raise ImportErrorCNPJ("Chave duplicada no arquivo da role app")
+            options[name] = value
+    if options.keys() != set(keys.values()) or options["user"] != f"{environment}_app":
+        raise ImportErrorCNPJ(f"Configuração da role {environment}_app inválida")
+    try:
+        return psycopg.connect(**options, autocommit=True)
+    except psycopg.Error:
+        raise ImportErrorCNPJ("Falha de conexão com o banco da role app") from None
+
+
+def main(argv=None, *, fetcher=None, storage=None, conn=None, workdir=None, sleep=time.sleep):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--env", choices=("dev", "lab", "ops"), default="dev")
+    parser.add_argument("--mes")
+    parser.add_argument("--desde")
+    parser.add_argument("--ate")
+    args = parser.parse_args(argv)
+    if args.mes is None and (args.desde is None or args.ate is None):
+        parser.error("Use --mes ou --desde e --ate")
+    if args.mes is not None and (args.desde is not None or args.ate is not None):
+        parser.error("--mes não pode ser combinado com --desde ou --ate")
+    try:
+        months = tuple(months_between(args.mes or args.desde, args.mes or args.ate))
+    except (ValueError, TypeError) as error:
+        parser.error(str(error))
+    root = Path(workdir) if workdir is not None else Path(r"C:\ics\state\import") / args.env
+    fetcher = fetcher if fetcher is not None else Fetcher()
+
+    reports = []
+    with ExitStack() as resources:
+        if conn is None:
+            conn = resources.enter_context(app_connection(args.env))
+        cursor = resources.enter_context(conn.cursor(row_factory=tuple_row))
+        locked, = cursor.execute("SELECT pg_try_advisory_lock(hashtextextended(%s, 0))", (SOURCE,)).fetchone()
+        if not locked:
+            raise ImportErrorCNPJ("Já existe uma importação CNPJ em andamento neste banco")
+        try:
+            for month in months:
+                report = import_month(conn, cursor, fetcher, storage, root, month, sleep, args.env)
+                reports.append(report)
+                print(json_bytes(report).decode("utf-8"))
+        finally:
+            cursor.execute("SELECT pg_advisory_unlock(hashtextextended(%s, 0))", (SOURCE,))
+    return reports[0] if len(reports) == 1 else {"meses": reports}
+
+
+if __name__ == "__main__":
+    main()
