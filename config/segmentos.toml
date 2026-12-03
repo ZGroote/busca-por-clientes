@@ -1,0 +1,214 @@
+# Todos os segmentos podem conter clientes. A relevancia comercial define a ordem de prioridade
+# da fila de investigacao e nunca e um filtro. Baixa continua elegivel.
+# Nao aplicavel fica reservado a inativos, naturezas sem cliente possivel e holdings sem operacao.
+# Regras de classificacao de estabelecimentos (F1-09)
+# Fonte CNAE 2.3: API oficial IBGE/CONCLA (https://servicodados.ibge.gov.br/api/v2/cnae/subclasses)
+# Fonte Natureza Juridica: Tabela de Natureza Juridica CONCLA/IBGE (https://concla.ibge.gov.br/estrutura/natjur-estrutura/natureza-juridica-2021)
+# Data de acesso: 2026-12-03
+
+versao = "3"
+
+[segmentos]
+restaurantes = { nome = "Restaurantes", relevancia = "alta", operacao = "presencial" }
+supermercados = { nome = "Supermercados", relevancia = "alta", operacao = "presencial" }
+padarias = { nome = "Padarias", relevancia = "alta", operacao = "presencial" }
+barbearias = { nome = "Barbearias", relevancia = "alta", operacao = "presencial" }
+saloes_beleza = { nome = "Saloes de Beleza", relevancia = "alta", operacao = "presencial" }
+clinicas = { nome = "Clinicas", relevancia = "alta", operacao = "presencial" }
+consultorios = { nome = "Consultorios", relevancia = "alta", operacao = "presencial" }
+farmacias = { nome = "Farmacias", relevancia = "alta", operacao = "presencial" }
+academias = { nome = "Academias", relevancia = "alta", operacao = "presencial" }
+lanchonetes = { nome = "Lanchonetes", relevancia = "alta", operacao = "presencial" }
+bares = { nome = "Bares", relevancia = "alta", operacao = "presencial" }
+mercearias_acougues = { nome = "Mercearias, acougues e hortifrutis", relevancia = "media", operacao = "presencial" }
+alimentacao_encomenda = { nome = "Bufe e comida por encomenda", relevancia = "media", operacao = "indefinida" }
+esportes_lazer = { nome = "Esportes e lazer", relevancia = "media", operacao = "indefinida" }
+pet_shops = { nome = "Pet Shops e Veterinarias", relevancia = "alta", operacao = "presencial" }
+oficinas_mecanicas = { nome = "Oficinas Mecanicas e Auto Center", relevancia = "media", operacao = "presencial" }
+postos_combustivel = { nome = "Postos de Combustivel", relevancia = "media", operacao = "presencial" }
+lojas_vestuario = { nome = "Lojas de Vestuario e Calcados", relevancia = "media", operacao = "presencial" }
+materiais_construcao = { nome = "Materiais de Construcao", relevancia = "media", operacao = "presencial" }
+hoteis_pousadas = { nome = "Hoteis e Pousadas", relevancia = "media", operacao = "presencial" }
+escolas_cursos = { nome = "Escolas e Cursos Livres", relevancia = "media", operacao = "presencial" }
+oticas = { nome = "Oticas", relevancia = "media", operacao = "presencial" }
+laboratorios = { nome = "Laboratorios e Diagnostico", relevancia = "media", operacao = "presencial" }
+imobiliarias = { nome = "Imobiliarias", relevancia = "media", operacao = "presencial" }
+contabilidade_juridico = { nome = "Contabilidade e Juridico", relevancia = "media", operacao = "presencial" }
+servicos_digitais = { nome = "Servicos Digitais e TI", relevancia = "baixa", operacao = "digital" }
+comercio_varejista_outros = { nome = "Comercio varejista (outros)", relevancia = "media", operacao = "presencial" }
+construcao_e_reparos_no_local = { nome = "Construcao e reparos no local", relevancia = "baixa", operacao = "indefinida" }
+servicos_administrativos = { nome = "Servicos administrativos e apoio", relevancia = "baixa", operacao = "indefinida" }
+agropecuaria = { nome = "Agropecuaria", relevancia = "baixa", operacao = "indefinida" }
+transporte = { nome = "Transporte e entregas", relevancia = "baixa", operacao = "indefinida" }
+holdings_sem_operacao = { nome = "Holdings e Sem Operacao Aberta", relevancia = "nao_aplicavel", operacao = "indefinida" }
+outros = { nome = "Outros", relevancia = "baixa", operacao = "indefinida" }
+
+[cnae]
+"5611201" = { segmento = "restaurantes", descricao = "RESTAURANTES E SIMILARES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5611201", acesso = "2026-12-03" }
+"5611203" = { segmento = "lanchonetes", descricao = "LANCHONETES, CASAS DE CHÁ, DE SUCOS E SIMILARES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5611203", acesso = "2026-12-03", desempate = ["restaurantes", "padarias"] }
+"5611204" = { segmento = "bares", descricao = "BARES E OUTROS ESTABELECIMENTOS ESPECIALIZADOS EM SERVIR BEBIDAS, SEM ENTRETENIMENTO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5611204", acesso = "2026-12-03" }
+"5611205" = { segmento = "bares", descricao = "BARES E OUTROS ESTABELECIMENTOS ESPECIALIZADOS EM SERVIR BEBIDAS, COM ENTRETENIMENTO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5611205", acesso = "2026-12-03" }
+"5620102" = { segmento = "alimentacao_encomenda", descricao = "SERVIÇOS DE ALIMENTAÇÃO PARA EVENTOS E RECEPÇÕES - BUFÊ", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5620102", acesso = "2026-12-03" }
+"5620104" = { segmento = "alimentacao_encomenda", descricao = "FORNECIMENTO DE ALIMENTOS PREPARADOS PREPONDERANTEMENTE PARA CONSUMO DOMICILIAR", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5620104", acesso = "2026-12-03" }
+"4711301" = { segmento = "supermercados", descricao = "COMÉRCIO VAREJISTA DE MERCADORIAS EM GERAL, COM PREDOMINÂNCIA DE PRODUTOS ALIMENTÍCIOS HIPERMERCADOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4711301", acesso = "2026-12-03" }
+"4711302" = { segmento = "supermercados", descricao = "COMÉRCIO VAREJISTA DE MERCADORIAS EM GERAL, COM PREDOMINÂNCIA DE PRODUTOS ALIMENTÍCIOS - SUPERMERCADOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4711302", acesso = "2026-12-03" }
+"4712100" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE MERCADORIAS EM GERAL, COM PREDOMINÂNCIA DE PRODUTOS ALIMENTÍCIOS - MINIMERCADOS, MERCEARIAS E ARMAZÉNS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4712100", acesso = "2026-12-03" }
+"4722901" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE CARNES - AÇOUGUES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4722901", acesso = "2026-12-03" }
+"4724500" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE HORTIFRUTIGRANJEIROS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4724500", acesso = "2026-12-03" }
+"4729602" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE MERCADORIAS EM LOJAS DE CONVENIÊNCIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4729602", acesso = "2026-12-03" }
+"1091102" = { segmento = "padarias", descricao = "FABRICAÇÃO DE PRODUTOS DE PADARIA E CONFEITARIA COM PREDOMINÂNCIA DE PRODUÇÃO PRÓPRIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/1091102", acesso = "2026-12-03" }
+"4721102" = { segmento = "padarias", descricao = "PADARIA E CONFEITARIA COM PREDOMINÂNCIA DE REVENDA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4721102", acesso = "2026-12-03" }
+"9602501" = { segmento = "saloes_beleza", descricao = "CABELEIREIROS, MANICURE E PEDICURE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9602501", acesso = "2026-12-03", por_nome = { barbearias = ["BARBEAR", "BARBER"] } }
+"9602502" = { segmento = "saloes_beleza", descricao = "ATIVIDADES DE ESTÉTICA E OUTROS SERVIÇOS DE CUIDADOS COM A BELEZA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9602502", acesso = "2026-12-03" }
+"8630501" = { segmento = "clinicas", descricao = "ATIVIDADE MÉDICA AMBULATORIAL COM RECURSOS PARA REALIZAÇÃO DE PROCEDIMENTOS CIRÚRGICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630501", acesso = "2026-12-03" }
+"8630502" = { segmento = "clinicas", descricao = "ATIVIDADE MÉDICA AMBULATORIAL COM RECURSOS PARA REALIZAÇÃO DE EXAMES COMPLEMENTARES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630502", acesso = "2026-12-03" }
+"8630506" = { segmento = "clinicas", descricao = "SERVIÇOS DE VACINAÇÃO E IMUNIZAÇÃO HUMANA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630506", acesso = "2026-12-03" }
+"8630507" = { segmento = "clinicas", descricao = "ATIVIDADES DE REPRODUÇÃO HUMANA ASSISTIDA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630507", acesso = "2026-12-03" }
+"8630599" = { segmento = "clinicas", descricao = "ATIVIDADES DE ATENÇÃO AMBULATORIAL NÃO ESPECIFICADAS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630599", acesso = "2026-12-03" }
+"8630503" = { segmento = "consultorios", descricao = "ATIVIDADE MÉDICA AMBULATORIAL RESTRITA A CONSULTAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630503", acesso = "2026-12-03" }
+"8630504" = { segmento = "consultorios", descricao = "ATIVIDADE ODONTOLÓGICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8630504", acesso = "2026-12-03" }
+"8650001" = { segmento = "consultorios", descricao = "ATIVIDADES DE ENFERMAGEM", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650001", acesso = "2026-12-03" }
+"8650002" = { segmento = "consultorios", descricao = "ATIVIDADES DE PROFISSIONAIS DA NUTRIÇÃO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650002", acesso = "2026-12-03" }
+"8650003" = { segmento = "consultorios", descricao = "ATIVIDADES DE PSICOLOGIA E PSICANÁLISE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650003", acesso = "2026-12-03" }
+"8650004" = { segmento = "consultorios", descricao = "ATIVIDADES DE FISIOTERAPIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650004", acesso = "2026-12-03" }
+"8650005" = { segmento = "consultorios", descricao = "ATIVIDADES DE TERAPIA OCUPACIONAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650005", acesso = "2026-12-03" }
+"8650006" = { segmento = "consultorios", descricao = "ATIVIDADES DE FONOAUDIOLOGIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8650006", acesso = "2026-12-03" }
+"8640201" = { segmento = "laboratorios", descricao = "LABORATÓRIOS DE ANATOMIA PATOLÓGICA E CITOLÓGICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640201", acesso = "2026-12-03" }
+"8640202" = { segmento = "laboratorios", descricao = "LABORATÓRIOS CLÍNICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640202", acesso = "2026-12-03" }
+"8640204" = { segmento = "laboratorios", descricao = "SERVIÇOS DE TOMOGRAFIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640204", acesso = "2026-12-03" }
+"8640205" = { segmento = "laboratorios", descricao = "SERVIÇOS DE DIAGNÓSTICO POR IMAGEM COM USO DE RADIAÇÃO IONIZANTE, EXCETO TOMOGRAFIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640205", acesso = "2026-12-03" }
+"8640206" = { segmento = "laboratorios", descricao = "SERVIÇOS DE RESSONÂNCIA MAGNÉTICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640206", acesso = "2026-12-03" }
+"8640207" = { segmento = "laboratorios", descricao = "SERVIÇOS DE DIAGNÓSTICO POR IMAGEM SEM USO DE RADIAÇÃO IONIZANTE, EXCETO RESSONÂNCIA MAGNÉTICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8640207", acesso = "2026-12-03" }
+"4771701" = { segmento = "farmacias", descricao = "COMÉRCIO VAREJISTA DE PRODUTOS FARMACÊUTICOS, SEM MANIPULAÇÃO DE FÓRMULAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4771701", acesso = "2026-12-03" }
+"4771702" = { segmento = "farmacias", descricao = "COMÉRCIO VAREJISTA DE PRODUTOS FARMACÊUTICOS, COM MANIPULAÇÃO DE FÓRMULAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4771702", acesso = "2026-12-03" }
+"4771703" = { segmento = "farmacias", descricao = "COMÉRCIO VAREJISTA DE PRODUTOS FARMACÊUTICOS HOMEOPÁTICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4771703", acesso = "2026-12-03" }
+"9313100" = { segmento = "academias", descricao = "ATIVIDADES DE CONDICIONAMENTO FÍSICO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9313100", acesso = "2026-12-03" }
+"9311500" = { segmento = "esportes_lazer", descricao = "GESTÃO DE INSTALAÇÕES DE ESPORTES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9311500", acesso = "2026-12-03" }
+"8591100" = { segmento = "esportes_lazer", descricao = "ENSINO DE ESPORTES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8591100", acesso = "2026-12-03" }
+"4789004" = { segmento = "pet_shops", descricao = "COMÉRCIO VAREJISTA DE ANIMAIS VIVOS E DE ARTIGOS E ALIMENTOS PARA ANIMAIS DE ESTIMAÇÃO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4789004", acesso = "2026-12-03" }
+"7500100" = { segmento = "pet_shops", descricao = "ATIVIDADES VETERINÁRIAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/7500100", acesso = "2026-12-03" }
+"9609207" = { segmento = "pet_shops", descricao = "ALOJAMENTO DE ANIMAIS DOMÉSTICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9609207", acesso = "2026-12-03" }
+"9609208" = { segmento = "pet_shops", descricao = "HIGIENE E EMBELEZAMENTO DE ANIMAIS DOMÉSTICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9609208", acesso = "2026-12-03" }
+"4771704" = { segmento = "pet_shops", descricao = "COMÉRCIO VAREJISTA DE MEDICAMENTOS VETERINÁRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4771704", acesso = "2026-12-03" }
+"4520001" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE MANUTENÇÃO E REPARAÇÃO MECÂNICA DE VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520001", acesso = "2026-12-03" }
+"4520002" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE LANTERNAGEM OU FUNILARIA E PINTURA DE VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520002", acesso = "2026-12-03" }
+"4520003" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE MANUTENÇÃO E REPARAÇÃO ELÉTRICA DE VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520003", acesso = "2026-12-03" }
+"4520004" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE ALINHAMENTO E BALANCEAMENTO DE VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520004", acesso = "2026-12-03" }
+"4520005" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE LAVAGEM, LUBRIFICAÇÃO E POLIMENTO DE VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520005", acesso = "2026-12-03" }
+"4520006" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE BORRACHARIA PARA VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520006", acesso = "2026-12-03" }
+"4520007" = { segmento = "oficinas_mecanicas", descricao = "SERVIÇOS DE INSTALAÇÃO, MANUTENÇÃO E REPARAÇÃO DE ACESSÓRIOS PARA VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4520007", acesso = "2026-12-03" }
+"4543900" = { segmento = "oficinas_mecanicas", descricao = "MANUTENÇÃO E REPARAÇÃO DE MOTOCICLETAS E MOTONETAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4543900", acesso = "2026-12-03" }
+"4731800" = { segmento = "postos_combustivel", descricao = "COMÉRCIO VAREJISTA DE COMBUSTÍVEIS PARA VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4731800", acesso = "2026-12-03" }
+"4781400" = { segmento = "lojas_vestuario", descricao = "COMÉRCIO VAREJISTA DE ARTIGOS DO VESTUÁRIO E ACESSÓRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4781400", acesso = "2026-12-03" }
+"4782201" = { segmento = "lojas_vestuario", descricao = "COMÉRCIO VAREJISTA DE CALÇADOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4782201", acesso = "2026-12-03" }
+"4744001" = { segmento = "materiais_construcao", descricao = "COMÉRCIO VAREJISTA DE FERRAGENS E FERRAMENTAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4744001", acesso = "2026-12-03" }
+"4744005" = { segmento = "materiais_construcao", descricao = "COMÉRCIO VAREJISTA DE MATERIAIS DE CONSTRUÇÃO NÃO ESPECIFICADOS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4744005", acesso = "2026-12-03" }
+"4744099" = { segmento = "materiais_construcao", descricao = "COMÉRCIO VAREJISTA DE MATERIAIS DE CONSTRUÇÃO EM GERAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4744099", acesso = "2026-12-03" }
+"5510801" = { segmento = "hoteis_pousadas", descricao = "HOTÉIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5510801", acesso = "2026-12-03" }
+"5510802" = { segmento = "hoteis_pousadas", descricao = "APART HOTÉIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5510802", acesso = "2026-12-03" }
+"5590601" = { segmento = "hoteis_pousadas", descricao = "ALBERGUES, EXCETO ASSISTENCIAIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5590601", acesso = "2026-12-03" }
+"5590603" = { segmento = "hoteis_pousadas", descricao = "PENSÕES(ALOJAMENTO)", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5590603", acesso = "2026-12-03" }
+"5590699" = { segmento = "hoteis_pousadas", descricao = "OUTROS ALOJAMENTOS NÃO ESPECIFICADOS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5590699", acesso = "2026-12-03" }
+"8593700" = { segmento = "escolas_cursos", descricao = "ENSINO DE IDIOMAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8593700", acesso = "2026-12-03" }
+"8592901" = { segmento = "escolas_cursos", descricao = "ENSINO DE DANÇA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8592901", acesso = "2026-12-03" }
+"8599601" = { segmento = "escolas_cursos", descricao = "FORMAÇÃO DE CONDUTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8599601", acesso = "2026-12-03" }
+"8599603" = { segmento = "escolas_cursos", descricao = "TREINAMENTO EM INFORMÁTICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8599603", acesso = "2026-12-03" }
+"8599604" = { segmento = "escolas_cursos", descricao = "TREINAMENTO EM DESENVOLVIMENTO PROFISSIONAL E GERENCIAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8599604", acesso = "2026-12-03" }
+"8599605" = { segmento = "escolas_cursos", descricao = "CURSOS PREPARATÓRIOS PARA CONCURSOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8599605", acesso = "2026-12-03" }
+"4774100" = { segmento = "oticas", descricao = "COMÉRCIO VAREJISTA DE ARTIGOS DE ÓPTICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4774100", acesso = "2026-12-03" }
+"6821801" = { segmento = "imobiliarias", descricao = "CORRETAGEM NA COMPRA E VENDA E AVALIAÇÃO DE IMÓVEIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6821801", acesso = "2026-12-03" }
+"6821802" = { segmento = "imobiliarias", descricao = "CORRETAGEM NO ALUGUEL DE IMÓVEIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6821802", acesso = "2026-12-03" }
+"6911701" = { segmento = "contabilidade_juridico", descricao = "SERVIÇOS ADVOCATÍCIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6911701", acesso = "2026-12-03" }
+"6920601" = { segmento = "contabilidade_juridico", descricao = "ATIVIDADES DE CONTABILIDADE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6920601", acesso = "2026-12-03" }
+"6920602" = { segmento = "contabilidade_juridico", descricao = "ATIVIDADES DE CONSULTORIA E AUDITORIA CONTÁBIL E TRIBUTÁRIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6920602", acesso = "2026-12-03" }
+"6201501" = { segmento = "servicos_digitais", descricao = "DESENVOLVIMENTO DE PROGRAMAS DE COMPUTADOR SOB ENCOMENDA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6201501", acesso = "2026-12-03" }
+"6201502" = { segmento = "servicos_digitais", descricao = "WEB DESIGN", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6201502", acesso = "2026-12-03" }
+"6202300" = { segmento = "servicos_digitais", descricao = "DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR CUSTOMIZÁVEIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6202300", acesso = "2026-12-03" }
+"6203100" = { segmento = "servicos_digitais", descricao = "DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR NÃO CUSTOMIZÁVEIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6203100", acesso = "2026-12-03" }
+"6204000" = { segmento = "servicos_digitais", descricao = "CONSULTORIA EM TECNOLOGIA DA INFORMAÇÃO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6204000", acesso = "2026-12-03" }
+"6311900" = { segmento = "servicos_digitais", descricao = "TRATAMENTO DE DADOS, PROVEDORES DE SERVIÇOS DE APLICAÇÃO E SERVIÇOS DE HOSPEDAGEM NA INTERNET", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6311900", acesso = "2026-12-03" }
+"6319400" = { segmento = "servicos_digitais", descricao = "PORTAIS, PROVEDORES DE CONTEÚDO E OUTROS SERVIÇOS DE INFORMAÇÃO NA INTERNET", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6319400", acesso = "2026-12-03" }
+"6461100" = { segmento = "holdings_sem_operacao", descricao = "HOLDINGS DE INSTITUIÇÕES FINANCEIRAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6461100", acesso = "2026-12-03" }
+"6462000" = { segmento = "holdings_sem_operacao", descricao = "HOLDINGS DE INSTITUIÇÕES NÃO FINANCEIRAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6462000", acesso = "2026-12-03" }
+"6463800" = { segmento = "holdings_sem_operacao", descricao = "OUTRAS SOCIEDADES DE PARTICIPAÇÃO, EXCETO HOLDINGS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6463800", acesso = "2026-12-03" }
+"6470101" = { segmento = "holdings_sem_operacao", descricao = "FUNDOS DE INVESTIMENTO, EXCETO PREVIDENCIÁRIOS E IMOBILIÁRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6470101", acesso = "2026-12-03" }
+"6470102" = { segmento = "holdings_sem_operacao", descricao = "FUNDOS DE INVESTIMENTO PREVIDENCIÁRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6470102", acesso = "2026-12-03" }
+"6470103" = { segmento = "holdings_sem_operacao", descricao = "FUNDOS DE INVESTIMENTO IMOBILIÁRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/6470103", acesso = "2026-12-03" }
+"8112500" = { segmento = "holdings_sem_operacao", descricao = "CONDOMÍNIOS PREDIAIS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8112500", acesso = "2026-12-03" }
+"4723700" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE BEBIDAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4723700", acesso = "2026-12-03" }
+"4729699" = { segmento = "mercearias_acougues", descricao = "COMÉRCIO VAREJISTA DE PRODUTOS ALIMENTÍCIOS EM GERAL OU ESPECIALIZADO EM PRODUTOS ALIMENTÍCIOS NÃO ESPECIFICADOS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4729699", acesso = "2026-12-03" }
+"4530703" = { segmento = "oficinas_mecanicas", descricao = "COMÉRCIO A VAREJO DE PEÇAS E ACESSÓRIOS NOVOS PARA VEÍCULOS AUTOMOTORES", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4530703", acesso = "2026-12-03" }
+"8599699" = { segmento = "escolas_cursos", descricao = "OUTRAS ATIVIDADES DE ENSINO NÃO ESPECIFICADAS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8599699", acesso = "2026-12-03" }
+"5612100" = { segmento = "alimentacao_encomenda", descricao = "SERVIÇOS AMBULANTES DE ALIMENTAÇÃO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5612100", acesso = "2026-12-03" }
+"4772500" = { segmento = "comercio_varejista_outros", descricao = "COMÉRCIO VAREJISTA DE COSMÉTICOS, PRODUTOS DE PERFUMARIA E DE HIGIENE PESSOAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4772500", acesso = "2026-12-03" }
+"4789099" = { segmento = "comercio_varejista_outros", descricao = "COMÉRCIO VAREJISTA DE OUTROS PRODUTOS NÃO ESPECIFICADOS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4789099", acesso = "2026-12-03" }
+"9511800" = { segmento = "comercio_varejista_outros", descricao = "REPARAÇÃO E MANUTENÇÃO DE COMPUTADORES E DE EQUIPAMENTOS PERIFÉRICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9511800", acesso = "2026-12-03" }
+"4330404" = { segmento = "construcao_e_reparos_no_local", descricao = "SERVIÇOS DE PINTURA DE EDIFÍCIOS EM GERAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4330404", acesso = "2026-12-03" }
+"4399103" = { segmento = "construcao_e_reparos_no_local", descricao = "OBRAS DE ALVENARIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4399103", acesso = "2026-12-03" }
+"4321500" = { segmento = "construcao_e_reparos_no_local", descricao = "INSTALAÇÃO E MANUTENÇÃO ELÉTRICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4321500", acesso = "2026-12-03" }
+"4110700" = { segmento = "construcao_e_reparos_no_local", descricao = "INCORPORAÇÃO DE EMPREENDIMENTOS IMOBILIÁRIOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4110700", acesso = "2026-12-03" }
+"7112000" = { segmento = "construcao_e_reparos_no_local", descricao = "SERVIÇOS DE ENGENHARIA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/7112000", acesso = "2026-12-03" }
+"8219999" = { segmento = "servicos_administrativos", descricao = "PREPARAÇÃO DE DOCUMENTOS E SERVIÇOS ESPECIALIZADOS DE APOIO ADMINISTRATIVO NÃO ESPECIFICADOS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8219999", acesso = "2026-12-03" }
+"8211300" = { segmento = "servicos_administrativos", descricao = "SERVIÇOS COMBINADOS DE ESCRITÓRIO E APOIO ADMINISTRATIVO", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8211300", acesso = "2026-12-03" }
+"7319002" = { segmento = "servicos_administrativos", descricao = "PROMOÇÃO DE VENDAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/7319002", acesso = "2026-12-03" }
+"7020400" = { segmento = "servicos_administrativos", descricao = "ATIVIDADES DE CONSULTORIA EM GESTÃO EMPRESARIAL, EXCETO CONSULTORIA TÉCNICA ESPECÍFICA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/7020400", acesso = "2026-12-03" }
+"8230001" = { segmento = "servicos_administrativos", descricao = "SERVIÇOS DE ORGANIZAÇÃO DE FEIRAS, CONGRESSOS, EXPOSIÇÕES E FESTAS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/8230001", acesso = "2026-12-03" }
+"9700500" = { segmento = "servicos_administrativos", descricao = "SERVIÇOS DOMÉSTICOS", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/9700500", acesso = "2026-12-03" }
+"0113000" = { segmento = "agropecuaria", descricao = "CULTIVO DE CANA DE AÇÚCAR", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/0113000", acesso = "2026-12-03" }
+"0151201" = { segmento = "agropecuaria", descricao = "CRIAÇÃO DE BOVINOS PARA CORTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/0151201", acesso = "2026-12-03" }
+"4930201" = { segmento = "transporte", descricao = "TRANSPORTE RODOVIÁRIO DE CARGA, EXCETO PRODUTOS PERIGOSOS E MUDANÇAS, MUNICIPAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4930201", acesso = "2026-12-03" }
+"4930202" = { segmento = "transporte", descricao = "TRANSPORTE RODOVIÁRIO DE CARGA, EXCETO PRODUTOS PERIGOSOS E MUDANÇAS, INTERMUNICIPAL, INTERESTADUAL E INTERNACIONAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4930202", acesso = "2026-12-03" }
+"5320202" = { segmento = "transporte", descricao = "SERVIÇOS DE ENTREGA RÁPIDA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5320202", acesso = "2026-12-03" }
+"5229099" = { segmento = "transporte", descricao = "OUTRAS ATIVIDADES AUXILIARES DOS TRANSPORTES TERRESTRES NÃO ESPECIFICADAS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5229099", acesso = "2026-12-03" }
+
+[natureza]
+# Fonte: Tabela de Natureza Juridica 2021 CONCLA/IBGE (https://concla.ibge.gov.br/estrutura/natjur-estrutura/natureza-juridica-2021), acesso 2026-12-03
+nao_aplicavel = [
+  "1*",   # 1. Administracao Publica (101-5 a 134-1: orgaos publicos, autarquias, fundacoes publicas) - CONCLA/IBGE
+  "3085", # 308-5 Condominio Edilicio - CONCLA/IBGE
+  "3999", # 399-9 Associacao Privada - CONCLA/IBGE
+  "5*",   # 5. Organismos oficiais estrangeiros e internacionais (501-0 a 503-7) - CONCLA/IBGE
+]
+
+[tipo_operacao]
+# Subclasses CNAE 2.3 cuja atividade e essencialmente on-line (verificadas na API IBGE/CONCLA)
+cnaes_digitais = [
+  "6190602",  # PROVEDORES DE VOZ SOBRE PROTOCOLO INTERNET - VOIP
+  "6201501",  # DESENVOLVIMENTO DE PROGRAMAS DE COMPUTADOR SOB ENCOMENDA
+  "6201502",  # WEB DESIGN
+  "6202300",  # DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR CUSTOMIZÁVEIS
+  "6203100",  # DESENVOLVIMENTO E LICENCIAMENTO DE PROGRAMAS DE COMPUTADOR NÃO CUSTOMIZÁVEIS
+  "6204000",  # CONSULTORIA EM TECNOLOGIA DA INFORMAÇÃO
+  "6311900",  # TRATAMENTO DE DADOS, PROVEDORES DE SERVIÇOS DE APLICAÇÃO E SERVIÇOS DE HOSPEDAGEM NA INTERNET
+  "6319400",  # PORTAIS, PROVEDORES DE CONTEÚDO E OUTROS SERVIÇOS DE INFORMAÇÃO NA INTERNET
+]
+# Subclasses CNAE 2.3 sem estabelecimento aberto ao publico (holdings, participacoes, bens proprios, condominios)
+cnaes_sem_ponto = [
+  "5612100",  # SERVIÇOS AMBULANTES DE ALIMENTAÇÃO
+  "6461100",  # HOLDINGS DE INSTITUIÇÕES FINANCEIRAS
+  "6462000",  # HOLDINGS DE INSTITUIÇÕES NÃO FINANCEIRAS
+  "6463800",  # OUTRAS SOCIEDADES DE PARTICIPAÇÃO, EXCETO HOLDINGS
+  "6470101",  # FUNDOS DE INVESTIMENTO, EXCETO PREVIDENCIÁRIOS E IMOBILIÁRIOS
+  "6470102",  # FUNDOS DE INVESTIMENTO PREVIDENCIÁRIOS
+  "6470103",  # FUNDOS DE INVESTIMENTO IMOBILIÁRIOS
+  "6810201",  # COMPRA E VENDA DE IMÓVEIS PRÓPRIOS
+  "6810202",  # ALUGUEL DE IMÓVEIS PRÓPRIOS
+  "6810203",  # LOTEAMENTO DE IMÓVEIS PRÓPRIOS
+  "7740300",  # GESTÃO DE ATIVOS INTANGÍVEIS NÃO FINANCEIROS
+  "8112500",  # CONDOMÍNIOS PREDIAIS
+  "9700500",  # SERVIÇOS DOMÉSTICOS
+]
+termos_residenciais = ["APTO", "APARTAMENTO", "CASA", "FUNDOS", "BLOCO", "RESIDENCIAL"]
+
+[duvidas]
+"9602501" = "IBGE CNAE 2.3 une cabeleireiros, barbearias, manicure e pedicure numa unica subclasse (9602501). Proposta: mapear para saloes_beleza e usar por_nome = { barbearias = [\"BARBEAR\", \"BARBER\"] }. Decidido pelo gerente: mantido conforme proposto."
+"5611203" = "Lanchonetes, casas de cha, de sucos e similares: separar em lanchonetes ou agrupar em restaurantes? Proposta: manter lanchonetes (relevancia alta) com desempate = [\"restaurantes\", \"padarias\"]. Decidido pelo gerente: mantido conforme proposto."
+"8630501_8630504" = "Clinicas vs. consultorios: 8630501/8630502 (com cirurgia/exames) ficaram em clinicas e 8630503/8630504/8650001..8650006 em consultorios, mas clinicas odontologicas e de fisioterapia costumam usar 8630504 e 8650004. Proposta: revisar apos amostra real em DEV. Decidido pelo gerente: mantido conforme proposto."
+"4712100" = "Minimercados, mercearias e armazens (4712100), acougues (4722901), hortifrutis (4724500) e conveniencia (4729602) foram agrupados em supermercados. Proposta: validar se devem permanecer em supermercados ou virar segmento proprio (mercearias). Decidido pelo gerente: criado segmento mercearias_acougues (relevancia media, presencial) para 4712100, 4722901, 4724500 e 4729602, sem desempate em 4712100; supermercados fica apenas com 4711301 e 4711302."
+"1091102_4721102" = "Padarias tem duas subclasses principais (1091102 producao propria e 4721102 revenda), ambas em padarias. 1091101 (panificacao industrial) ficou fora (outros). Confirmar se 1091101 deve continuar fora. Decidido pelo gerente: mantido conforme proposto."
+"8591100_8592901" = "Ensino de esportes (8591100) foi mapeado para academias e ensino de danca (8592901) para escolas_cursos. Confirmar se studios de danca/pilates devem ir para academias. Decidido pelo gerente: criado segmento esportes_lazer (media, indefinida) para 8591100 e 9311500; academias fica com 9313100 e 8592901 permanece em escolas_cursos."
+"comercio_eletronico" = "A CNAE 2.3 do IBGE nao possui subclasse exclusiva para e-commerce; o varejo on-line usa o mesmo CNAE do varejo fisico. cnaes_digitais cobre TI/internet (6190602, 6201..6319); lojas puramente digitais de varejo dependeram de outros indicios. Decidido pelo gerente: mantido conforme proposto."
+"natureza_4x_estatais" = "Decisao do operador: somente 1*, 3085, 3999 e 5* ficam em nao_aplicavel por natureza juridica. Retirados 3* e 4090 da exclusao. 2011, 2038, 4014, 4090 e 4120 continuam elegiveis, assim como 3034 (cartorio) e 3220 (organizacao religiosa). Holdings sem operacao continuam fora pelo segmento."
+"v2_cobertura_existentes" = "Na v2, 4723700 (bebidas) e 4729699 (alimenticios gerais) foram para mercearias_acougues; 4530703 (autopecas) para oficinas_mecanicas; 8599699 (outras atividades de ensino) para escolas_cursos; 5612100 (ambulantes de alimentacao) para alimentacao_encomenda."
+"v2_cobertura_novos" = "Criados 5 segmentos novos: comercio_varejista_outros (media, presencial: 4772500, 4789099, 9511800), construcao_e_reparos_no_local (baixa, indefinida: 4330404, 4399103, 4321500, 4110700, 7112000), servicos_administrativos (baixa, indefinida: 8219999, 8211300, 7319002, 7020400, 8230001, 9700500), agropecuaria (baixa, indefinida: 0113000, 0151201) e transporte (baixa, indefinida: 4930201, 4930202, 5320202, 5229099)."
+"v2_sem_ponto" = "Entre as 25 subclasses da v2, apenas 5612100 (servicos ambulantes de alimentacao) e 9700500 (servicos domesticos) entraram em cnaes_sem_ponto, pois a descricao oficial deixa claro que nao ha ponto fixo aberto ao publico; demais atividades de construcao, transporte, agro e escritorio ficaram fora na duvida."
