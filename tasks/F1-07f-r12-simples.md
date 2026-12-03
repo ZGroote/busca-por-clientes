@@ -27,3 +27,18 @@ Cluster temporário com fixtures inventadas; testes devem aplicar as migrações
 - Não migrar os consumidores (classify, territorio, cnefe, importador) agora; entregue a leitura pronta (view ou função) e diga como cada um a usaria.
 - Registre no comentário da migração que o intervalo Simples/MEI usa `evidence_ref` (`receita:opcao-desde:`) como dado.
 Escreva a migração de uma vez no arquivo final (o T2 a aplica em testes enquanto você trabalha: nunca deixe meio escrita).
+
+## 4. Substitui a seção 3 (decisão do Maestro, 2026-12-03, R13)
+A materialização está **cancelada**. Diagnóstico: `docs/reviews/F1-07f-diagnostico.md`.
+
+**Bucha Codex T1** (só `db/pendentes/0105_r12_referencia.sql`):
+- Retire tudo da parte 3 (colunas novas, `temporal_reavaliacao`, `temporal_atualizar_cache`, `publicar_lote`, `consolidar`, gatilho, `estado_atual`, reconstrução final). A 0105 não redefine esses objetos.
+- Dentro de `estado_em` (5 parâmetros), calcule a última confirmação **em conjunto**, sem chamar `temporal_last_confirmation` por linha. Protótipo sobre a 0103, medido e equivalente (arquivo temporário, já removido). **Atenção:** a ordem de "declaração posterior" tem de ser a da 0105 (referência, publicação, data efetiva, id), igual à de `temporal_last_confirmation` da 0105, não a do protótipo.
+- Mantenha o filtro de entidade/atributo na entrada (presença de PJ continua vindo das filiais mesmo filtrando só a PJ), a chamada de 3 parâmetros, permissões e `temporal_last_confirmation` para o importador.
+- Grave o arquivo de forma atômica (o T2 o aplica enquanto testa).
+
+**Bucha Codex T2** (só `tests/`):
+- Remova os testes de materialização que existirem.
+- Teste diferencial randomizado com **semente registrada** e milhares de casos: a nova `estado_em` contra `tests/sql_oraculo_estado_em_linha.sql` (0105 linha a linha, aplicado no descartável depois da 0105), `EXCEPT ALL` nos dois sentidos.
+- E contra a `estado_em` da **0103** nos casos em que as duas semânticas coincidem (referência, publicação e data efetiva na mesma ordem dentro da fonte, sem intervalo Simples/MEI).
+- Os casos têm de gerar: **verificações sintéticas** (confirmado e não confirmado, de lote publicado, não publicado e falho), presença com lacuna, presença de PJ pelas filiais, declaração posterior ainda não vigente (bloqueio), correção, ausências, valor `desconhecido`, várias fontes, várias datas e cortes de conhecimento, filtros de entidade e atributo. Conte e imprima quantos casos exercitam cada caminho; caminho com zero casos é falha do teste.

@@ -1,0 +1,5 @@
+# F1-07f — Revisão do teste diferencial (`tests/test_r12_diferencial.py`, seed 105009013)
+
+**Rodada 1: devolvido.** 10 mutações na confirmação em conjunto da 0105, 4 sobrevivem: bloqueio inclusivo (`<` → `<=`), bloqueio com `max` no lugar de `min`, presença contando lacuna, presença estrita (`>=` → `>`). As 3.780 consultas sorteiam data, corte e filtro sobre uma história quase fixa de 16 entidades; falta sortear a própria história.
+
+**Rodada 2: aceito.** Histórias sorteadas (seed 105009013 e 3 derivadas, 576 pares), 6.192 consultas contra o oráculo linha a linha e 3.756 contra a 0103, `EXCEPT ALL` nos dois sentidos. As 4 mutações sobreviventes agora falham. Linha de base na 0105 final (SHA-256 `de5d8ecebd3e7687…`): 7 passed (diferencial + R12/Simples). Obs.: a troca `>=` → `>` na presença não muda a saída pública (o `greatest` já inclui a referência da observação); o T2 a pega pela contribuição interna. A comparação com a 0103 só vale onde as semânticas coincidem; fora disso (R12 por referência, intervalo Simples/MEI) a diferença é intencional.

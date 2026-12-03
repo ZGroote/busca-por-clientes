@@ -24,3 +24,8 @@ Mesma regra de confirmação calculada em conjunto, dentro de `estado_em` (uma p
 
 ## Recomendação
 Levar para a 0105 a confirmação em conjunto e o filtro de entidade/atributo; **retirar a materialização** (parte 3 escrita pelo T1, nunca aplicada em banco real; o T1 mediu publicação de 64–77 s em 100 mil pares de fixture). Reavaliar materializar só se, depois do B4, a consulta da cidade passar do aceitável.
+
+## Resultado da implementação (0105 final)
+A primeira reescrita do T1 era correta, mas passava de 8 minutos em 1/16 dos dados reais: o planejador estima 1 linha nas CTEs e escolhia `Nested Loop` em `per_source` e na junção com `conflicts`. Correção: `SET enable_nestloop = off` na função e `temporal_inicio_intervalo` chamada só para Simples/MEI. Decisão pequena e reversível, tomada aqui.
+
+Nos mesmos dados: cidade inteira 76,8 s (4 MB) / 66,4 s (256 MB); 5 atributos 20,2 s; 1 entidade 0,2 s; 0103 × nova: 1.805.486 linhas, zero diferenças nos dois sentidos. Os testes sintéticos pequenos não pegavam a regressão de plano: **medir de novo em dados reais com 12+ meses antes de aplicar**, e cluster de medição é apagado ao fim (disco).
