@@ -14,3 +14,6 @@ Testado: suíte completa 80 passed, 5 skipped. Sonda própria, 100 MB com queda 
 
 ## F1-05b (`tests/test_storage_rclone.py`) — **código revisado, integração NÃO validada**
 `C:\ics\bin\rclone.exe` não existe: 4 testes pulados, nunca executados. Rodar quando a F0-01b instalar; **o COLD não deve ser ligado antes**.
+
+## Atualização 2026-12-03 — F1-05b **validada**
+`C:\ics\bin\rclone.exe` (v1.76.0) presente: os 4 testes de `tests/test_storage_rclone.py` **rodaram e passaram** (remoto `crypt` sobre pasta local: roundtrip com cryptcheck e restauração; apagado/corrompido preserva o HOT; conteúdo divergente recusado). **Drive real não testado.**

@@ -1,0 +1,5 @@
+[autoridade]
+default = ["receita_cnpj", "ibge_cnefe", "ibge_api", "geofabrik", "common_crawl"]
+
+[verificacao]
+por_presenca = ["receita_cnpj"]
