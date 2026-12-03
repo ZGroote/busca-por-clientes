@@ -26,7 +26,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, BinaryIO, Iterator, Protocol
+from typing import Any, BinaryIO, Callable, Iterator, Protocol
 
 
 DEFAULT_STORAGE_ROOT = r"C:\ics\storage"
@@ -156,6 +156,8 @@ class StorageCatalog(Protocol):
     """Persistência usada pelo gerenciador, independente de SQLite."""
 
     def get_object(self, sha256: str) -> dict[str, Any] | None: ...
+    def list_group_hashes(self, group_name: str) -> list[str]: ...
+    def remove_local_object(self, sha256: str, remove: Callable[[dict[str, Any]], None]) -> None: ...
     def upsert_object(
         self, *, sha256: str, size: int, group_name: str, reproducible: bool, location: str,
     ) -> None: ...
@@ -237,6 +239,24 @@ class _Catalog:
             ).fetchone()
             return dict(row) if row else None
 
+    def list_group_hashes(self, group_name: str) -> list[str]:
+        with self._connect() as conn:
+            return [row["sha256"] for row in conn.execute(
+                "SELECT sha256 FROM storage_object WHERE group_name = ? ORDER BY created_at, rowid",
+                (group_name,),
+            )]
+
+    def remove_local_object(self, sha256: str, remove: Callable[[dict[str, Any]], None]) -> None:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM storage_object WHERE sha256 = ?", (sha256,)).fetchone()
+            if row is None:
+                raise KeyError(f"Objeto não encontrado no catálogo: {sha256}")
+            if row["pack_id"] is not None or row["location"] != "local":
+                raise ValueError("Somente objetos locais sem pacote podem ser removidos")
+            remove(dict(row))
+            conn.execute("DELETE FROM storage_object WHERE sha256 = ?", (sha256,))
+
     def upsert_object(
         self,
         *,
@@ -307,10 +327,13 @@ class _Catalog:
                 """,
                 (pack_id, group_name, local_path, remote_path, sha256, size, now),
             )
-            conn.executemany(
-                "UPDATE storage_object SET pack_id = ? WHERE sha256 = ?",
+            claims = conn.executemany(
+                """UPDATE storage_object SET pack_id = ?
+                   WHERE sha256 = ? AND pack_id IS NULL AND location IN ('local', 'both')""",
                 [(pack_id, h) for h in object_hashes],
             )
+            if claims.rowcount != len(object_hashes):
+                raise ValueError("Os objetos do pacote mudaram durante a preparação")
             row = conn.execute(
                 "SELECT * FROM storage_pack WHERE id = ?", (pack_id,)
             ).fetchone()
@@ -499,6 +522,30 @@ class StorageManager:
         )
         return sha256
 
+    def objects(self, group: str) -> list[str]:
+        """Lista os hashes do grupo em ordem de criação, inclusive no COLD."""
+        _validate_group(group)
+        return self._catalog.list_group_hashes(group)
+
+    def remove(self, sha256: str, *, motivo: str) -> None:
+        """Registra o motivo antes de remover um objeto exclusivamente local."""
+        if not isinstance(motivo, str) or not motivo.strip():
+            raise ValueError("Motivo obrigatório para remover objeto")
+        path = self.object_path(sha256)
+
+        def remove_local(obj: dict[str, Any]) -> None:
+            if not path.is_file():
+                raise FileNotFoundError(f"Objeto {sha256} ausente do HOT")
+            entry = {"quando": _utc_now_iso(), "sha256": sha256, "grupo": obj["group_name"],
+                     "tamanho": obj["size"], "motivo": motivo.strip()}
+            with (self.root / "audit.jsonl").open("a", encoding="utf-8") as audit:
+                audit.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                audit.flush()
+                os.fsync(audit.fileno())
+            path.unlink()
+
+        self._catalog.remove_local_object(sha256, remove_local)
+
     def pack(self, group: str) -> list[dict[str, Any]]:
         """Agrupa objetos HOT não arquivados do grupo em pacotes ZIP até ~PACK_TARGET_MB."""
         if not self.config.cold_remote.strip():
@@ -563,15 +610,20 @@ class StorageManager:
             )
             sha_path.write_text(f"{pack_sha256}  {zip_path.name}\n", encoding="utf-8")
 
-            record = self._catalog.insert_pack(
-                pack_id=pack_id,
-                group_name=group,
-                local_path=str(zip_path),
-                remote_path=remote_path,
-                sha256=pack_sha256,
-                size=pack_size,
-                object_hashes=[o["sha256"] for o in batch],
-            )
+            try:
+                record = self._catalog.insert_pack(
+                    pack_id=pack_id,
+                    group_name=group,
+                    local_path=str(zip_path),
+                    remote_path=remote_path,
+                    sha256=pack_sha256,
+                    size=pack_size,
+                    object_hashes=[o["sha256"] for o in batch],
+                )
+            except Exception:
+                for path in (zip_path, manifest_path, sha_path):
+                    path.unlink(missing_ok=True)
+                raise
             created_packs.append(record)
 
         return created_packs
@@ -693,7 +745,11 @@ class StorageManager:
             self._catalog.delete_cache_entry(pid)
             total -= int(entry["size"])
 
-    def get(self, sha256: str) -> bytes:
+    def get_local(self, sha256: str) -> bytes:
+        """Recupera do HOT ou de um pacote já em cache."""
+        return self.get(sha256, local_only=True)
+
+    def get(self, sha256: str, *, local_only: bool = False) -> bytes:
         """Recupera objeto: HOT → cache LRU → baixa pacote do COLD."""
         obj = self._catalog.get_object(sha256)
         if obj is None:
@@ -718,10 +774,16 @@ class StorageManager:
         if cached_zip.exists():
             try:
                 data = self._read_zip_object(cached_zip, sha256)
+                if local_only:
+                    return data
             except (ValueError, KeyError, RuntimeError, zipfile.BadZipFile):
+                if local_only:
+                    raise
                 cached_zip.unlink()
                 self._catalog.delete_cache_entry(pack_id)
         if not cached_zip.exists():
+            if local_only:
+                raise FileNotFoundError(f"Objeto {sha256} indisponível no armazenamento local")
             with tempfile.TemporaryDirectory(dir=self.cache_dir) as temporary:
                 downloaded = self._download_pack(pack, Path(temporary))
                 data = self._read_zip_object(downloaded, sha256)

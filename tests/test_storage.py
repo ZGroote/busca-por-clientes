@@ -93,6 +93,57 @@ def test_put_dedup(tmp_path: Path) -> None:
     assert sm.get(h1) == payload
 
 
+def test_remove_objeto_local_apenda_auditoria_e_libera_catalogo(tmp_path):
+    sm = _make_manager(tmp_path)
+    group = "receita/sao-carlos/2026-11"
+    first = sm.put(b"primeiro recorte", group=group, reproducible=True)
+    second = sm.put(b"segundo recorte", group=group, reproducible=True)
+    assert list(sm.objects(group)) == [first, second]
+    audit = sm.root / "audit.jsonl"
+    for sha, payload in [(first, b"primeiro recorte"), (second, b"segundo recorte")]:
+        old = audit.read_bytes() if audit.exists() else b""
+        sm.remove(sha, motivo="saneamento ADR-008")
+        data = audit.read_bytes()
+        assert data.startswith(old)
+        entry, = [json.loads(line) for line in data[len(old):].splitlines()]
+        assert entry["sha256"] == sha
+        assert entry.get("grupo", entry.get("group")) == group
+        assert entry.get("tamanho", entry.get("size")) == len(payload)
+        assert entry.get("quando", entry.get("ts"))
+        assert entry.get("motivo", entry.get("reason")) == "saneamento ADR-008"
+        assert not sm.object_path(sha).exists()
+        with pytest.raises(KeyError):
+            sm.get(sha)
+    assert list(sm.objects(group)) == []
+
+
+def test_remove_preserva_objeto_se_auditoria_falhar(tmp_path):
+    sm = _make_manager(tmp_path)
+    sha = sm.put(b"preservar", group="g", reproducible=False)
+    (sm.root / "audit.jsonl").mkdir()
+    with pytest.raises((OSError, RuntimeError)):
+        sm.remove(sha, motivo="saneamento")
+    assert sm.get(sha) == b"preservar"
+    assert list(sm.objects("g")) == [sha]
+
+
+def test_remove_recusa_motivo_vazio_hash_desconhecido_e_objeto_empacotado(tmp_path):
+    sm = _make_manager(tmp_path)
+    loose = sm.put(b"solto", group="a", reproducible=False)
+    packed = sm.put(b"em pacote", group="b", reproducible=False)
+    assert sm.pack("b")
+    with pytest.raises((ValueError, RuntimeError)):
+        sm.remove(loose, motivo="  ")
+    with pytest.raises((KeyError, ValueError, RuntimeError)):
+        sm.remove("0" * 64, motivo="desconhecido")
+    with pytest.raises((ValueError, RuntimeError)):
+        sm.remove(packed, motivo="empacotado")
+    assert sm.get(loose) == b"solto"
+    assert sm.get(packed) == b"em pacote"
+    audit = sm.root / "audit.jsonl"
+    assert not audit.exists() or not audit.read_bytes()
+
+
 def test_rclone_requires_a_matching_download(tmp_path, monkeypatch):
     local = tmp_path / "pack.zip"
     local.write_bytes(b"zip")

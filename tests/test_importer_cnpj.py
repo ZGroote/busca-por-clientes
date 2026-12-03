@@ -5,6 +5,7 @@ import gzip
 import hashlib
 import io
 import json
+import os
 import socket
 import struct
 import time
@@ -20,7 +21,9 @@ import pytest
 from psycopg import sql
 
 from ics.fetch import FetchDeferred, FetchRestartRequired, Response, SourceSuspended, StreamResponse
+from ics.storage import StorageConfig, StorageManager
 from test_schema_temporal import cluster  # noqa: F401
+from test_storage_rclone import RCLONE
 
 
 BASE = "https://arquivos.receitafederal.gov.br/public.php/dav/files/YggdBLfdninEJX9/"
@@ -124,6 +127,7 @@ class _Fetcher:
         self.completed = Counter()
         self.defer = set()
         self.restart = set()
+        self.restart_after_blocks = 1
         self.fail_at_distinct = None
 
     def fetch(self, source_id, url, *, method):
@@ -155,9 +159,9 @@ class _Fetcher:
 
         def blocks():
             block_size = 1024 if len(payload) > 4096 else 19
-            for offset in range(0, len(payload), block_size):
+            for index, offset in enumerate(range(0, len(payload), block_size), 1):
                 yield payload[offset:offset + block_size]
-                if key in self.restart:
+                if key in self.restart and index >= self.restart_after_blocks:
                     self.restart.remove(key)
                     response.mode = "restart_required"
                     raise FetchRestartRequired("descarte parcial sintético")
@@ -219,10 +223,11 @@ def scenario(importer, app, tmp_path, monkeypatch):
     workdir = tmp_path / "import"
     sleeps = []
 
-    def run(month=NOV, *, until=None):
+    def run(month=NOV, *, until=None, archive=False):
         period = ["--mes", month] if until is None else ["--desde", month, "--ate", until]
         return importer(
-            ["--env", "dev", *period], fetcher=fetcher, storage=storage,
+            ["--env", "dev", *period, *(["--arquivar-originais"] if archive else [])],
+            fetcher=fetcher, storage=storage,
             conn=app, workdir=workdir, sleep=sleeps.append,
         )
 
@@ -678,9 +683,9 @@ def test_18_saneia_razao_social_e_nome_fantasia_antes_de_persistir(scenario, cap
             assert (row["valor"], row["ausencia"]) == (
                 expected, "removido" if expected is None else None,
             ), (key, attr)
-    assert report["remocoes"] == {"razao_social": 3, "nome_fantasia": 3}
+    assert report["remocoes"] == {"razao_social": 3, "nome_fantasia": 3, "complemento": 0}
     assert app.execute("SELECT DISTINCT extrator_versao FROM observation").fetchall() == [
-        {"extrator_versao": "cnpj-v2"},
+        {"extrator_versao": "cnpj-v3"},
     ]
     stored_report = json.loads((workdir / NOV / "relatorio.json").read_text(encoding="utf-8"))
     assert stored_report["remocoes"] == report["remocoes"]
@@ -713,3 +718,236 @@ def test_19_pausa_por_disco_e_retoma_recortes_sem_rebaixar(scenario, stop_after)
     assert fetcher.attempts == Counter({(NOV, name): 1 for name in REQUIRED})
     assert [snapshot["referencia"] for snapshot in _published(app)] == [NOV_REF]
     assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
+
+
+def test_20_r12_e_importador_nao_regrava_situacao_retroativa(scenario):
+    app, fetcher, _, _, _, run = scenario
+    january = "2027-01"
+    january_ref = date(2027, 1, 14)
+    retroactive = _establishment(status="08", status_date="20260907")
+    fetcher.months.update({
+        NOV: _month(),
+        DEC: _month(DEC_REF, establishments=[retroactive]),
+        january: _month(january_ref, establishments=[retroactive]),
+    })
+    run()
+    assert run(DEC)["observacoes_novas"] == 1
+    assert run(january)["observacoes_novas"] == 0
+    assert app.execute(
+        "SELECT count(*) AS n FROM observation WHERE atributo = 'situacao_cadastral'"
+    ).fetchone()["n"] == 2
+    assert _facts(app, january_ref)[CNPJ, "situacao_cadastral"]["valor"] == "08"
+
+
+def test_21_saneia_complemento_no_recorte_e_no_banco(scenario, capsys):
+    app, fetcher, storage, workdir, _, run = scenario
+    phone = "(16) 98888-7777"
+    email = "complemento.canario@example.invalid"
+    affected = _establishment()
+    affected[16] = f"Sala 12 {phone} {email}"
+    fetcher.months[NOV] = _month(establishments=[affected])
+
+    report = run()
+    assert report["remocoes"]["complemento"] == 1
+    address = _facts(app, NOV_REF)[CNPJ, "endereco"]
+    assert address["valor"]["complemento"] == "Sala 12 [REMOVIDO] [REMOVIDO]"
+    establishments = [row for rows in _filtered(storage) for row in rows if len(row) == 30]
+    assert len(establishments) == 1
+    assert establishments[0][16] == address["valor"]["complemento"]
+    saved = json.loads((workdir / NOV / "relatorio.json").read_text(encoding="utf-8"))
+    assert saved["remocoes"]["complemento"] == 1
+    _assert_no_sensitive_content(
+        app, storage, workdir, report, capsys.readouterr(), (phone, "16988887777", email),
+    )
+
+
+def _seed_legacy_recorte(storage, workdir, *, legacy=False, broken=None):
+    establishments = _establishment()
+    establishments[4] = "Loja recorte@example.invalid"
+    establishments[16] = "Sala 2 (16) 98888-7777"
+    records = {
+        "Estabelecimentos0.zip": [establishments],
+        "Empresas0.zip": [_company()],
+        "Simples.zip": [_simple()],
+    }
+    group = f"receita/sao-carlos/{NOV}"
+    manifest_group = f"receita/manifesto/{NOV}"
+    storage.put(b"manifesto antigo invalido", group=manifest_group, reproducible=False)
+    target = workdir / NOV
+    target.mkdir(parents=True)
+    entries, hashes = [], {}
+    for index, (name, payload) in enumerate(_month().items()):
+        entry = {"nome": name, "url": f"{BASE}{NOV}/{name}", "bytes": len(payload),
+                 "tamanho": len(payload), "last_modified": LAST_MODIFIED}
+        if name in REQUIRED:
+            rows = records.get(name, [])
+            buffer = io.StringIO(newline="")
+            csv.writer(buffer, delimiter=";", quoting=csv.QUOTE_ALL).writerows(rows)
+            filtered = gzip.compress(buffer.getvalue().encode("latin-1"), mtime=0)
+            hash_value = storage.put(filtered, group=group, reproducible=True)
+            hashes[name] = hash_value
+            entry.update(sha256=hashlib.sha256(payload).hexdigest(), linhas_lidas=len(rows),
+                         linhas_mantidas=len(rows), data_membro=NOV_REF.isoformat())
+            if index != 0 or broken != "hash":
+                if legacy:
+                    (target / f"{name.removesuffix('.zip')}.json").write_text(
+                        json.dumps({**entry, "recorte_sha256": hash_value}), encoding="utf-8",
+                    )
+                else:
+                    entry["recorte_sha256"] = hash_value
+            if index == 0 and broken == "integridade":
+                storage.object_path(hash_value).write_bytes(b"recorte adulterado")
+        if index != 0 or broken != "arquivo":
+            entries.append(entry)
+    manifest = {"mes": NOV, "referencia": NOV_REF.isoformat(), "arquivos": entries}
+    manifest_hash = storage.put(json.dumps(manifest).encode(), group=manifest_group, reproducible=False)
+    return hashes, manifest_hash
+
+
+@pytest.fixture
+def offline(scenario, importer, monkeypatch, tmp_path):
+    from ics import fetch
+    from ics.importers import cnpj
+
+    _, _, _, workdir, _, _ = scenario
+    root = tmp_path / "evidence-other-env"
+    monkeypatch.setenv("ICS_STORAGE_ROOT", str(root))
+    storage = StorageManager(StorageConfig(root=root))
+
+    def forbid_fetcher(*_args, **_kwargs):
+        pytest.fail("--from-recorte não pode construir Fetcher")
+
+    monkeypatch.setattr(fetch, "Fetcher", forbid_fetcher)
+    monkeypatch.setattr(cnpj, "Fetcher", forbid_fetcher, raising=False)
+
+    def replay(month=NOV):
+        return importer(
+            ["--env", "dev", "--from-recorte", "--mes", month], conn=scenario[0],
+            workdir=workdir, sleep=lambda _: pytest.fail("Espera inesperada no replay"),
+        )
+
+    return storage, replay
+
+
+@pytest.mark.parametrize("legacy", [False, True], ids=["hash-no-manifesto", "hash-no-marcador"])
+def test_22_from_recorte_reproduz_sem_regravar_evidencia(scenario, offline, legacy):
+    app, fetcher, _, workdir, _, _ = scenario
+    storage, replay = offline
+    hashes, manifest_hash = _seed_legacy_recorte(storage, workdir, legacy=legacy)
+    group = f"receita/sao-carlos/{NOV}"
+    before = list(storage.objects(group))
+    report = replay()
+    assert report["bytes_trafegados"] == 0
+    assert report["estabelecimentos_sao_carlos"] == 1
+    assert fetcher.attempts == fetcher.listings == {}
+    assert _published(app) == [{
+        "referencia": NOV_REF, "layout_versao": "receita-30-7-7", "manifesto_sha256": manifest_hash,
+    }]
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
+    facts = _facts(app, NOV_REF)
+    assert facts[CNPJ, "endereco"]["valor"]["complemento"] == "Sala 2 [REMOVIDO]"
+    assert facts[CNPJ, "nome_fantasia"]["valor"] == "Loja [REMOVIDO]"
+    assert facts[BASIC, "razao_social"]["valor"] == "Café Econômico [REMOVIDO]"
+    for key, attr, file in [
+        (CNPJ, "endereco", "Estabelecimentos0.zip"),
+        (BASIC, "razao_social", "Empresas0.zip"),
+        (BASIC, "opcao_simples", "Simples.zip"),
+    ]:
+        row = app.execute(
+            """SELECT o.evidence_sha256 FROM observation o JOIN entity e ON e.id = o.entity_id
+               WHERE e.chave_natural = %s AND o.atributo = %s""", (key, attr),
+        ).fetchone()
+        assert row["evidence_sha256"] == hashes[file]
+    assert list(storage.objects(group)) == before
+    assert b"(16) 98888-7777" in gzip.decompress(storage.get(hashes["Estabelecimentos0.zip"]))
+    assert replay()["status"] == "ja_publicado"
+    assert len(_published(app)) == 1
+
+
+@pytest.mark.parametrize("broken", ["manifesto", "arquivo", "hash", "integridade"])
+def test_23_from_recorte_incompleto_ou_corrompido_nao_publica(scenario, offline, broken):
+    app, fetcher, _, workdir, _, _ = scenario
+    storage, replay = offline
+    if broken != "manifesto":
+        _seed_legacy_recorte(storage, workdir, broken=broken)
+    try:
+        report = replay()
+    except (ValueError, RuntimeError, OSError, KeyError) as error:
+        message = str(error)
+    else:
+        assert report["status"] in {"falhou", "erro"}, report
+        message = report.get("erro", "")
+    expected = {
+        "manifesto": ("manifest",),
+        "arquivo": ("estabelecimentos0",),
+        "hash": ("hash", "sha256"),
+        "integridade": ("integridade", "sha256", "corromp", "recorte de estabelecimentos0.zip indisponível ou inválido"),
+    }
+    assert any(term in message.casefold() for term in expected[broken]), message
+    assert fetcher.attempts == fetcher.listings == {}
+    assert _published(app) == []
+
+
+@pytest.fixture
+def local_archive(tmp_path, monkeypatch):
+    if not RCLONE.is_file():
+        pytest.skip(f"rclone ausente: {RCLONE}")
+    for key in tuple(os.environ):
+        if key.startswith("RCLONE_"):
+            monkeypatch.delenv(key)
+    config = tmp_path / "rclone-test.conf"
+    config.touch()
+    destination = tmp_path / "originais-local"
+    destination.mkdir()
+    monkeypatch.setenv("RCLONE_BIN", str(RCLONE))
+    monkeypatch.setenv("RCLONE_CONFIG", str(config))
+    monkeypatch.setenv("ICS_ORIGINAIS_REMOTE", str(destination))
+    return destination
+
+
+def _assert_archive(report, destination, files):
+    assert report["originais_arquivados"] == len(REQUIRED)
+    assert report["originais_bytes"] == sum(len(files[name]) for name in REQUIRED)
+    assert {path.name: path.read_bytes() for path in (destination / NOV).iterdir()} == {
+        name: files[name] for name in REQUIRED
+    }
+
+
+def test_24_arquiva_originais_locais_e_repete_apos_fluxo_interrompido(scenario, local_archive, monkeypatch):
+    app, fetcher, _, workdir, _, run = scenario
+    files = fetcher.months[NOV] = _month()
+    first = "Estabelecimentos0.zip"
+    fetcher.restart.add((NOV, first))
+    fetcher.restart_after_blocks = 7
+    fetch_stream = fetcher.fetch_stream
+
+    @contextmanager
+    def watch(source_id, url):
+        if url.endswith("/" + first) and fetcher.attempts[NOV, first]:
+            assert not (local_archive / NOV / first).exists(), "ZIP parcial no destino"
+        assert not list(workdir.rglob("*.zip"))
+        with fetch_stream(source_id, url) as stream:
+            yield stream
+
+    monkeypatch.setattr(fetcher, "fetch_stream", watch)
+    report = run(archive=True)
+    assert fetcher.attempts[NOV, first] == 2
+    assert fetcher.completed[NOV, first] == 1
+    _assert_archive(report, local_archive, files)
+    assert not list(workdir.rglob("*.zip"))
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]
+
+
+def test_25_pede_arquivamento_e_refaz_cache_sem_original(scenario, local_archive):
+    app, fetcher, storage, _, _, run = scenario
+    files = fetcher.months[NOV] = _month()
+    storage.pause = lambda: len(fetcher.completed) >= 5
+    assert run()["status"] == "pausado"
+    previous = fetcher.attempts.copy()
+    assert len(previous) == 5
+    assert not list(local_archive.iterdir())
+
+    storage.pause = lambda: False
+    _assert_archive(run(archive=True), local_archive, files)
+    assert fetcher.attempts == Counter({(NOV, name): 1 for name in REQUIRED}) + previous
+    assert [row["referencia"] for row in _published(app)] == [NOV_REF]

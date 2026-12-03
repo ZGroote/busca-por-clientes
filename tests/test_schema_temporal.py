@@ -1084,3 +1084,116 @@ def test_23_publicacao_atualiza_estatisticas_sem_ampliar_privilegios(db):
         app.execute("DELETE FROM establishment_seen")
     assert _one(app, JAN)["valor"] == "Loja A"
     assert _presence(app, entity) == [(JAN, "presente")]
+
+
+def test_24_r12_a_publicacao_retroativa_muda_so_o_recorte_conhecido(db):
+    app, *_ = db
+    entity = _entity(app)
+    may, july = date(2023, 5, 14), date(2023, 7, 14)
+    world = date(2023, 2, 1)
+    old = _record(app, entity, "A", may, effective=date(2023, 1, 1))["observation_id"]
+    june_knowledge = _cutoff(app)
+    new = _record(app, entity, "B", july, effective=date(2022, 12, 1))["observation_id"]
+    before = _one(app, world, june_knowledge)
+    current = _one(app, world)
+    assert (before["observation_id"], before["valor"]) == (old, "A")
+    assert (current["observation_id"], current["valor"]) == (new, "B")
+    assert app.execute("SELECT count(*) AS n FROM observation WHERE corrige_id IS NOT NULL").fetchone()["n"] == 0
+
+
+def test_25_r12_b_mudanca_normal_preserva_valor_anterior_a_data_efetiva(db):
+    app, *_ = db
+    entity = _entity(app)
+    old = _record(app, entity, "A", JAN, effective=JAN)["observation_id"]
+    new = _record(app, entity, "B", APR, effective=MAR)["observation_id"]
+    for world, expected in [(FEB, (old, "A", False)), (MAR, (new, "B", False))]:
+        row = _one(app, world)
+        assert (row["observation_id"], row["valor"], row["incerto"]) == expected
+
+
+def test_26_r12_c_reversao_para_valor_anterior_e_novo_fato(db):
+    app, *_ = db
+    entity = _entity(app)
+    expected = []
+    for month, value in [(JAN, "A"), (FEB, "B"), (MAR, "A")]:
+        obs = _record(app, entity, value, month, effective=month)["observation_id"]
+        expected.append((month, obs, value))
+    assert _count(app, "observation") == 3
+    for world, obs, value in expected:
+        row = _one(app, world)
+        assert (row["observation_id"], row["valor"]) == (obs, value)
+
+
+def test_27_r12_d_incerteza_retroativa_usa_vencedora_anterior_por_publicacao(db):
+    app, *_ = db
+    entity = _entity(app)
+    may = date(2026, 5, 1)
+    _record(app, entity, "A", MAR, effective=MAR)
+    prior = _record(app, entity, "B", APR, effective=JAN)["observation_id"]
+    run = _run(app, RECEITA)
+    uncertain = app.execute(
+        """INSERT INTO observation
+           (entity_id, atributo, valor, fonte, referencia, valido_desde_min, valido_desde_max,
+            data_efetiva_conhecida, ingestion_run_id, estado, protocolo_versao, extrator_versao)
+           VALUES (%s, 'nome', %s, %s, %s, %s, %s, false, %s, 'confirmado', 'p1', 'e1')
+           RETURNING id""",
+        (entity, Jsonb("C"), RECEITA, may, FEB, APR, run),
+    ).fetchone()["id"]
+    _publish(app, run)
+    row = _one(app, MAR)
+    assert (row["incerto"], row["valor"], row["observation_id"]) == (True, None, None)
+    assert len(row["candidatos"]) == 2
+    assert {(item["observation_id"], item["valor"]) for item in row["candidatos"]} == {
+        (prior, "B"), (uncertain, "C"),
+    }
+    assert _one(app, APR)["valor"] == "C"
+
+
+def test_28_r12_e_dedup_com_efeito_retroativo_e_futuro(db):
+    app, *_ = db
+    retro, future = _entity(app), _entity(app, "AB12CD34000288")
+    _record(app, retro, "A", FEB, effective=FEB)
+    _record(app, retro, "B", MAR, effective=JAN)
+    _record(app, future, "F", JAN, effective=APR)
+    repeated = [
+        _record(app, retro, "B", APR, effective=JAN),
+        _record(app, future, "F", FEB, effective=APR),
+    ]
+    assert repeated == [{"observation_id": None, "verification_id": None}] * 2
+    assert _count(app, "observation") == 3
+
+
+def test_29_r12_f_precedencia_entre_fontes_permanece(db):
+    app, *_ = db
+    entity = _entity(app)
+    chosen = _record(app, entity, "Receita", JAN, effective=JAN)["observation_id"]
+    _record(app, entity, "Site antigo", FEB, source=WEB, effective=FEB)
+    _record(app, entity, "Site novo", APR, source=WEB, effective=JAN)
+    row = _one(app, MAR)
+    assert (row["observation_id"], row["valor"], row["motivo"], row["conflito"]) == (
+        chosen, "Receita", "precedencia", True,
+    )
+
+
+def test_30_r12_g_presenca_confirma_observacao_vista_na_referencia(db):
+    app, *_ = db
+    entity = _entity(app)
+    may = date(2026, 5, 1)
+    old_run = _run(app, RECEITA)
+    _snapshot(app, JAN, run=old_run, seen=entity)
+    old = _record(app, entity, "A", JAN, effective=JAN, run=old_run)["observation_id"]
+    _publish(app, old_run)
+    _snapshot(app, FEB, seen=entity)
+    _snapshot(app, MAR, seen=entity)
+    before = _cutoff(app)
+    new_run = _run(app, RECEITA)
+    _snapshot(app, APR, run=new_run, seen=entity)
+    new = _record(app, entity, "B", APR, effective=MAR, run=new_run)["observation_id"]
+    _publish(app, new_run)
+    _snapshot(app, may, seen=entity)
+    old_row = _one(app, FEB)
+    new_row = _one(app, may)
+    assert old_row["observation_id"] == old
+    assert old_row["ultima_confirmacao"] == MAR
+    assert (new_row["observation_id"], new_row["ultima_confirmacao"]) == (new, may)
+    assert _one(app, MAR, before)["ultima_confirmacao"] == MAR
