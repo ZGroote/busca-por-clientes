@@ -46,17 +46,19 @@ max_retries = 1
 max_wait_s = 300
 user_agent = "ICS/0.0.1"
 
-# Extrato estático do OSM. Atribuição ODbL. Termos específicos do servidor não verificados.
-# https://opendatacommons.org/licenses/odbl/
-[sources.geofabrik]
-enabled = false
+# Extrato OSM Geofabrik. Download diário do PBF grande somente no bootstrap; depois usar diffs.
+# Termos de uso: https://blog.geofabrik.de/index.php/2025/09/10/download-responsibly/
+# https://download.geofabrik.de/technical.html
+# ODbL 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+[sources.osm_geofabrik]
+enabled = true
 allowed_hosts = ["download.geofabrik.de"]
 rpm = 1
-rph = 2
-rpd = 4
+rph = 1
+rpd = 1
 min_interval_s = 60
 timeout_s = 120
-max_retries = 1
+max_retries = 0
 max_wait_s = 300
 user_agent = "ICS/0.0.1"
 
@@ -70,6 +72,21 @@ rph = 20
 rpd = 60
 min_interval_s = 30
 timeout_s = 30
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
+
+# IBGE Malhas Territoriais (Setores Censitários e Bairros - Censo 2022).
+# https://geoftp.ibge.gov.br/organizacao_do_territorio/malhas_territoriais/malhas_de_setores_censitarios__divisoes_intramunicipais/censo_2022/
+# Licença formal específica: não verificado (dados públicos abertos com atribuição ao IBGE).
+[sources.ibge_geo]
+enabled = true
+allowed_hosts = ["geoftp.ibge.gov.br"]
+rpm = 1
+rph = 6
+rpd = 24
+min_interval_s = 60
+timeout_s = 120
 max_retries = 1
 max_wait_s = 300
 user_agent = "ICS/0.0.1"

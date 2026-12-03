@@ -1,5 +1,5 @@
 [autoridade]
-default = ["receita_cnpj", "ibge_cnefe", "ibge_api", "geofabrik", "common_crawl"]
+default = ["receita_cnpj", "ibge_cnefe", "ibge_geo", "ibge_api", "osm_geofabrik", "common_crawl"]
 geo = ["geocode_cnefe"]
 geo_casamento = ["geocode_cnefe"]
 

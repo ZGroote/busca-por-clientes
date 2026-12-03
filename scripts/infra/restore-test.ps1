@@ -18,6 +18,31 @@ function Get-TableNames([string]$Database, [int]$Port) {
     return $names
 }
 
+function Assert-RestoreManifest([object]$Manifest, [string]$Database, [string]$DumpName, [hashtable]$RestoredCounts) {
+    if ($Manifest.version -ne 1 -or $Manifest.database -cne $Database -or $Manifest.dump -cne $DumpName -or !$Manifest.table_counts) {
+        throw "Manifesto inválido para $Database/$DumpName"
+    }
+    $expected = @($Manifest.table_counts.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
+    $actual = @($RestoredCounts.Keys | Sort-Object)
+    if (($expected -join "`n") -cne ($actual -join "`n")) { throw "Tabelas restauradas divergem do manifesto de $Database" }
+    foreach ($name in $expected) {
+        $entry = $Manifest.table_counts.PSObject.Properties | Where-Object { $_.Name -ceq $name } | Select-Object -First 1
+        if ([long]$entry.Value -ne [long]$RestoredCounts[$name]) {
+            throw "Contagem divergente em $name (manifesto=$($entry.Value), restore=$($RestoredCounts[$name]))"
+        }
+    }
+}
+
+function Assert-Checksum([string]$Path) {
+    $sidecar = Get-Content -LiteralPath "$Path.sha256" -Raw
+    if ($sidecar -notmatch '^([0-9a-fA-F]{64})\s+(.+?)\s*$' -or $Matches[2] -cne [IO.Path]::GetFileName($Path)) {
+        throw "Checksum inválido: $Path"
+    }
+    if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $Matches[1].ToLowerInvariant()) {
+        throw "SHA-256 divergente: $Path"
+    }
+}
+
 function Invoke-Rclone([string]$Arguments) {
     $startInfo = [Diagnostics.ProcessStartInfo]::new($rclone)
     $startInfo.UseShellExecute = $false
@@ -64,13 +89,15 @@ try {
             $sidecarArgs = '--config "{0}" --timeout 30s copyto "crypt:backups/{1}/{2}.sha256" "{3}.sha256"' -f $config,$folder,$name,$destination
             $sidecar = Invoke-Rclone $sidecarArgs
             if ($sidecar.ExitCode) { throw "Checksum remoto ausente para $folder/$name (rclone $($sidecar.ExitCode)): $($sidecar.Error.Trim())" }
-            $checksum = Get-Content -LiteralPath "$destination.sha256" -Raw
-            if ($checksum -notmatch '^([0-9a-fA-F]{64})\s+(.+?)\s*$') { throw "Checksum malformado para $folder/$name" }
-            $expectedName = $Matches[2]
-            $expectedHash = $Matches[1].ToLowerInvariant()
-            if ($expectedName -cne $name) { throw "Nome no checksum remoto diverge para $folder/$name" }
-            $actual = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()
-            if ($actual -cne $expectedHash) { throw "SHA-256 remoto divergente para $folder/$name" }
+            Assert-Checksum $destination
+            $manifestPath = "$destination.manifest.json"
+            $manifestArgs = '--config "{0}" --timeout 30s copyto "crypt:backups/{1}/{2}.manifest.json" "{3}"' -f $config,$folder,$name,$manifestPath
+            $manifestCopy = Invoke-Rclone $manifestArgs
+            if ($manifestCopy.ExitCode) { throw "Manifesto remoto ausente para $folder/$name (rclone $($manifestCopy.ExitCode)): $($manifestCopy.Error.Trim())" }
+            $manifestSidecarArgs = '--config "{0}" --timeout 30s copyto "crypt:backups/{1}/{2}.manifest.json.sha256" "{3}.sha256"' -f $config,$folder,$name,$manifestPath
+            $manifestSidecar = Invoke-Rclone $manifestSidecarArgs
+            if ($manifestSidecar.ExitCode) { throw "Checksum remoto do manifesto ausente para $folder/$name" }
+            Assert-Checksum $manifestPath
             Write-Output "Drive restore source: $folder/$name; SHA-256 OK"
         }
     }
@@ -84,19 +111,21 @@ try {
             if ($LASTEXITCODE) { throw 'createdb falhou' }
             & (Join-Path $bin 'pg_restore.exe') --exit-on-error -h 127.0.0.1 -p $s.port -U ics_admin -d $temp $file.FullName
             if ($LASTEXITCODE) { throw 'pg_restore falhou' }
+            $manifestPath = "$($file.FullName).manifest.json"
+            Assert-Checksum $manifestPath
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+            if ($manifest.database -cne $s.db -or $manifest.dump -cne $file.Name) { throw "Manifesto não corresponde ao dump de $($s.db)" }
             $extension = & (Join-Path $bin 'psql.exe') -X -At -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $s.port -U ics_admin -d $temp -c "SELECT count(*) FROM pg_extension WHERE extname='postgis'"
             if ($LASTEXITCODE -or $extension -ne '1') { throw "PostGIS ausente no restore ($extension)" }
-            $sourceTables = @(Get-TableNames $s.db $s.port)
             $restoredTables = @(Get-TableNames $temp $s.port)
-            if (($sourceTables -join "`n") -cne ($restoredTables -join "`n")) { throw 'Conjunto de tabelas origem/restaurado diverge' }
-            foreach ($table in $sourceTables) {
-                $sourceRows = & (Join-Path $bin 'psql.exe') -X -At -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $s.port -U ics_admin -d $s.db -c "SELECT count(*) FROM $table"
-                if ($LASTEXITCODE) { throw "Contagem falhou na origem: $table" }
+            $restoredCounts = @{}
+            foreach ($table in $restoredTables) {
                 $restoredRows = & (Join-Path $bin 'psql.exe') -X -At -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $s.port -U ics_admin -d $temp -c "SELECT count(*) FROM $table"
                 if ($LASTEXITCODE) { throw "Contagem falhou no restore: $table" }
-                if ($sourceRows -ne $restoredRows) { throw "Contagem divergente em $table ($sourceRows != $restoredRows)" }
+                $restoredCounts[$table] = [long]$restoredRows
             }
-            Write-Output "$($s.db): restore OK; $($sourceTables.Count) tabelas comparadas por contagem de linhas; PostGIS=$extension"
+            Assert-RestoreManifest $manifest $s.db $file.Name $restoredCounts
+            Write-Output "$($s.db): restore OK; $($restoredTables.Count) tabelas comparadas com manifesto do dump; PostGIS=$extension"
         }
         catch { Write-Output "$($s.db): restore FAILED: $_"; $failed = $true }
         finally {

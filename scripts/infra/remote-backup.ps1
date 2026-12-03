@@ -9,7 +9,7 @@ $status = if (Test-Path -LiteralPath $statusPath) { Get-Content -LiteralPath $st
 $started = [DateTimeOffset]::UtcNow.ToString('o')
 
 function Get-SnapshotDate([string]$Path) {
-    if ($Path -match '^(?:ops|dev|lab)/ics_(?:ops|dev|lab)-(?<date>\d{8})-\d{6}\.dump(?:\.sha256)?$' -or
+    if ($Path -match '^(?:ops|dev|lab)/ics_(?:ops|dev|lab)-(?<date>\d{8})-\d{6}\.dump(?:\.manifest\.json)?(?:\.sha256)?$' -or
         $Path -match '^globals/globals-(?:ops|labdev)-(?<date>\d{8})-\d{6}\.sql(?:\.sha256)?$' -or
         $Path -match '^manifests/(?<date>\d{8})\.json(?:\.sha256)?$' -or
         $Path -match '^state/(?<date>\d{8})-\d{6}-\d{6}/[A-Za-z0-9._/-]+$') {

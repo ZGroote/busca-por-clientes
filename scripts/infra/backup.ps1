@@ -15,6 +15,17 @@ function Write-Checksum([string]$Path) {
     Set-Content -LiteralPath "$Path.sha256" -Encoding ascii -Value "$hash  $(Split-Path -Leaf $Path)"
 }
 
+function New-DatabaseSnapshot([string]$Database, [int]$Port, [string]$DumpPath) {
+    $helper = Join-Path $PSScriptRoot 'backup_database.py'
+    $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+    $python = Join-Path $projectRoot '.venv\Scripts\python.exe'
+    if (!(Test-Path -LiteralPath $python)) { throw "Python do projeto não encontrado: $python" }
+    & $python $helper --pg-dump $dump --database $Database --port $Port --output $DumpPath
+    if ($LASTEXITCODE) { throw "Backup com manifesto falhou para $Database" }
+    Write-Checksum $DumpPath
+    Write-Checksum "$DumpPath.manifest.json"
+}
+
 function Prune-Backups([string]$Path, [string]$Filter, [int]$Daily, [int]$Weekly) {
     $files = @(Get-ChildItem -LiteralPath $Path -File -Filter $Filter | Sort-Object LastWriteTime -Descending)
     $dailyDates = @($files | ForEach-Object { $_.LastWriteTime.Date } | Select-Object -Unique | Select-Object -First $Daily)
@@ -24,6 +35,8 @@ function Prune-Backups([string]$Path, [string]$Filter, [int]$Daily, [int]$Weekly
         if ($file.LastWriteTime.ToString('yyyyMMdd') -notin $keep) {
             Remove-Item -LiteralPath $file.FullName -Force
             Remove-Item -LiteralPath "$($file.FullName).sha256" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "$($file.FullName).manifest.json" -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath "$($file.FullName).manifest.json.sha256" -Force -ErrorAction SilentlyContinue
         }
     }
 }
@@ -65,9 +78,7 @@ try {
         $dest = Join-Path $Root "backups\$($s.folder)"
         New-Item -ItemType Directory -Force -Path $dest | Out-Null
         $file = Join-Path $dest ("$($s.db)-$(Get-Date -Format yyyyMMdd-HHmmss).dump")
-        & $dump -Fc -h 127.0.0.1 -p $s.port -U ics_admin -d $s.db -f $file
-        if ($LASTEXITCODE) { throw "pg_dump falhou para $($s.db)" }
-        Write-Checksum $file
+        New-DatabaseSnapshot $s.db $s.port $file
     }
 
     $evidence = Join-Path $Root 'evidence'
