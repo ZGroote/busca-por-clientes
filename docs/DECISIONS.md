@@ -8,7 +8,7 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 **Consequências.**
 - Extensões permitidas: `postgis`, `pgcrypto`, `unaccent`, `pg_trgm`. Outras exigem emenda. Proibido depender de Auth/Storage/Realtime/Edge Functions do Supabase.
 - Migrações em SQL puro `db/migrations/NNNN_nome.sql`, controladas por tabela `schema_migrations`, aplicadas igualmente nos 3 ambientes e testadas em banco vazio. Migrações **não** contêm `CREATE ROLE/DATABASE`, `OWNER TO` nem caminhos locais (Postgres gerenciado não tem superusuário) — isso fica em `scripts/infra/`.
-- Conexão de cada ambiente só via `.env.<amb>`.
+- Conexão de cada ambiente só via `.env.<amb>`, guardado em `C:\ics\secrets\` (`ICS_SECRETS_DIR`), **nunca no repo**: a pasta do repo é sincronizada pelo Google Drive para Desktop (descoberto em F0-07) e segredo ali vazaria sem cifra.
 - **Emenda (F0-05):** OPS remoto contradiz "serviço externo indisponível não para a operação". Supabase só como réplica/publicação/consulta. Mover o banco primário exige nova ADR e transferência por dump/restore (não basta trocar `.env.ops`). Limites do Supabase free: **não verificado** com fonte; irrelevante enquanto tudo é local.
 
 ## ADR-002 — Topologia: 2 clusters Postgres, 3 bancos (2026-12-03)

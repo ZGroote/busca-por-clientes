@@ -31,7 +31,7 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 7. **Não use modelo mais forte que o necessário** nem troque de conta para escapar de cota.
 8. **Não instale nada no sistema (admin/serviços) sem aprovação do Maestro.** Binários portáteis em `C:\ics\` são permitidos quando a tarefa pedir.
 9. **Disco C: tem ~20 GB livres.** Não baixe arquivos > 1 GB sem processar em streaming e apagar em seguida.
-10. **Segredos** só em `.env*` (ignorado pelo git). Nunca em commit, nota ou mensagem.
+10. **Segredos** só em `C:\ics\secrets\` — **nunca na pasta do repo** (ela é sincronizada com o Google Drive sem cifra). Nunca em commit, nota ou mensagem.
 11. **Escopo de escrita.** Buchas escrevem só o entregável da tarefa (ex.: `docs/research/`). Ninguém além do Gerente Codex (infra) lê/escreve `C:\ics\data`, `C:\ics\backups` ou `.env.ops`.
 12. **Exige autorização humana (operador):** qualquer gasto, publicação externa, mudança de credenciais, contato com empresas, ação irreversível, ampliar permissões de agentes.
 13. **Proibido a qualquer agente, inclusive o Maestro:** redefinir métricas para melhorar resultado, baixar critérios de qualidade, excluir falhas das estatísticas, apagar evidências, desabilitar auditoria, declarar meta cumprida sem evidência.
