@@ -1,0 +1,67 @@
+# Fontes candidatas de docs/research/fontes.md. Habilitar somente após revisão (§17 do brief).
+# Limites internos conservadores.
+
+# Dados Abertos CNPJ. Arquivos grandes exigem streaming.
+# https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm
+[sources.receita_cnpj]
+enabled = false
+rpm = 1
+rph = 4
+rpd = 24
+min_interval_s = 60
+timeout_s = 60
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
+
+# IBGE CNEFE, com atribuição ao IBGE.
+# https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/
+[sources.ibge_cnefe]
+enabled = false
+rpm = 1
+rph = 6
+rpd = 24
+min_interval_s = 60
+timeout_s = 60
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
+
+# APIs públicas do IBGE. Agregados limitados a 100.000 valores por consulta.
+# https://servicodados.ibge.gov.br/api/docs
+[sources.ibge_api]
+enabled = false
+rpm = 6
+rph = 60
+rpd = 240
+min_interval_s = 10
+timeout_s = 30
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
+
+# Extrato estático do OSM. Atribuição ODbL. Termos específicos do servidor não verificados.
+# https://opendatacommons.org/licenses/odbl/
+[sources.geofabrik]
+enabled = false
+rpm = 1
+rph = 2
+rpd = 4
+min_interval_s = 60
+timeout_s = 120
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
+
+# Índice CDX. O conteúdo original continua sujeito a direitos autorais.
+# https://commoncrawl.org/terms-of-use
+[sources.common_crawl]
+enabled = false
+rpm = 2
+rph = 20
+rpd = 60
+min_interval_s = 30
+timeout_s = 30
+max_retries = 1
+max_wait_s = 300
+user_agent = "ICS/0.0.1"
