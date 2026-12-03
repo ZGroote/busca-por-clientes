@@ -1,0 +1,1 @@
+-- Valida o fluxo de migração sem criar objetos de negócio.
