@@ -20,7 +20,13 @@
 | F1-06b | Fila, telemetria, catálogo PG, trigram | Gerente Codex | **feito** (0200/0201, só DEV) | `db/migrations/` |
 | F1-07 | Importador CNPJ São Carlos (ADR-010) | Gerente Claude + T1/T2 | **feito** — DEV 2026-11: 121.313 estab. (48.251 ativos) |
 | F1-07b/c | Saneamento, R12 precedência por publicação, replay sem rede, arquivamento nacional | Gerente Claude + T1/T2 | **feito** |
-| F1-08 | Geolocalização por CNEFE 2022 (níveis de casamento, sem serviço externo) | Gerente Codex + buchas | em execução | `tasks/F1-08-geolocalizacao.md` |
+| F1-08 | Geolocalização por CNEFE 2022 (níveis de casamento, sem serviço externo) | Gerente Codex + buchas | **feito** (refazer após B4) | `tasks/F1-08-geolocalizacao.md` |
+| F0-11 | Bancos em UTF8/ICU pt-BR | Gerente Codex | **feito** OPS/LAB; DEV após B4 | `scripts/infra/recreate-db.ps1` |
+| F1-09 | Classificação (segmento, relevância=prioridade, operação) | Gerente Claude + buchas | **feito** | `ics/classify.py` |
+| F1-10 | Território por setor censitário + mapa offline | Gerente Claude + buchas | **feito** (bairro declarado a normalizar) | `ics/geo/territorio.py` |
+| F0-10 | Pesquisa do piloto (fontes, protocolo de evidência, Common Crawl) | Gerente Claude + buchas | **feito** | `docs/research/` |
+| F1-07f | R12 por referência + intervalo Simples/MEI + estado atual materializado | Gerente Claude + T1/T2 | em execução (aplica após B4) | `db/pendentes/` |
+| F1-11 | Sites e POIs do OSM (Geofabrik) | Gerente Codex + buchas | em execução | `ics/osm_sites.py` |
 | F1-07d | Backfill 43 meses (2023-05→2026-11) em DEV + originais no COLD | Gerente Claude + T1/T2 | em execução (≥8 dias; relatório a cada 10 meses) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
 | F0-08 | Layout oficial do CNPJ | Bucha Antigravity → rev. Gerente Claude | **aceito c/ ressalvas** (parser desbloqueado; PDF sem tipo/tamanho) | `docs/research/cnpj-layout.md` |
 | F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | **feito** | `ics/usage.py` |
