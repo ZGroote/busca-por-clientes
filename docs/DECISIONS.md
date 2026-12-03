@@ -88,6 +88,8 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 - Recorte bruto de São Carlos (linhas filtradas da Receita) vai ao COLD cifrado; o HOT guarda só os campos acima.
 **Consequência.** Reverter (importar e-mail/telefone/sócios) exige nova ADR com finalidade declarada.
 
+**Emenda 1 (2026-12-03): domínio do e-mail cadastral.** Para descobrir o site sem buscadores (termos/robots vetam), o importador passa a guardar **só o domínio** do e-mail da Receita, nunca a parte local, e descarta os provedores gratuitos e de massa (lista versionada em `config/email_dominios_livres.txt`: gmail, hotmail, outlook, live, yahoo, uol, bol, terra, ig, icloud etc.). Atributo `dominio_email`, só como **pista** para o piloto (estado `provável` até a verificação do site). Vale do momento da implantação em diante; meses já importados não são reprocessados. O operador pode revogar. RDAP do registro.br: não usar (o aviso proíbe uso comercial/publicidade).
+
 ## ADR-009 — Modelo temporal bitemporal (2026-12-03, rev. 2 com requisitos do operador; detalha a ADR-004)
 **Contexto.** Reconstruir, anos depois, (a) o estado estimado da economia comercial numa data e (b) o que o sistema sabia numa data. Histórico não se recupera retroativamente. Não implementar inteligência econômica agora — só não impossibilitá-la.
 
