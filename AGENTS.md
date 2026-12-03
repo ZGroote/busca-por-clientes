@@ -12,11 +12,11 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 |---|---|---|
 | 1 Maestro | Claude Code (canvas: "Claude Code") | arquitetura, prioridades, aprova mudanças estruturais |
 | 2 Gerentes | "Gerente Claude" (avaliação/qualidade), "Gerente Codex" (engenharia) | quebram trabalho, revisam, escalam ao Maestro |
-| 3 Buchas | "Bucha Codex", "Bucha Antigravity", "Bucha Antigravity 2", "Bucha Codex T1", "Bucha Codex T2" (e seus subagentes) | executam uma tarefa fechada por vez |
+| 3 Buchas | "Bucha Codex", "Bucha Antigravity" 1–5, "Bucha Codex T1", "Bucha Codex T2" (e seus subagentes) | executam uma tarefa fechada por vez |
 | 4 Scripts | código Python determinístico | tudo que não precisa de IA |
 
 **Fluxo (desde 2026-12-03):** Maestro → gerente → bucha → gerente → Maestro.
-- Gerente Codex comanda **Bucha Codex** e **Bucha Antigravity 2** (código). Gerente Claude comanda **Bucha Antigravity** (pesquisa), **Bucha Codex T1** e **Bucha Codex T2** (código; revisão cruzada Claude × Codex). O Maestro pode recrutar mais buchas Antigravity quando houver trabalho paralelo.
+- Gerente Codex comanda **Bucha Codex** e **Bucha Antigravity 2** (código). Gerente Claude comanda **Bucha Antigravity**, **3**, **4** e **5** (pesquisa, regras, código geo), **Bucha Codex T1** e **Bucha Codex T2** (código; revisão cruzada Claude × Codex). O Maestro pode recrutar mais buchas Antigravity quando houver trabalho paralelo.
 - O gerente escreve a tarefa em `tasks/`, despacha com `maestri ask "<bucha>" "... ao terminar: maestri ask \"<gerente>\" ..."`, revisa a entrega (`docs/reviews/`), devolve para correção se preciso, e só então reporta ao Maestro um resumo consolidado.
 - Avaliação cruzada: Gerente Claude também revisa entregas do lado Codex quando o Maestro pedir (famílias de modelo diferentes).
 - Buchas reportam ao seu gerente, não ao Maestro.
@@ -36,6 +36,8 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 11. **Escopo de escrita.** Buchas escrevem só o entregável da tarefa (ex.: `docs/research/`). Ninguém além do Gerente Codex (infra) lê/escreve `C:\ics\data`, `C:\ics\backups` ou `.env.ops`.
 12. **Exige autorização humana (operador):** qualquer gasto, publicação externa, mudança de credenciais, contato com empresas, ação irreversível, ampliar permissões de agentes.
 13. **Proibido a qualquer agente, inclusive o Maestro:** redefinir métricas para melhorar resultado, baixar critérios de qualidade, excluir falhas das estatísticas, apagar evidências, desabilitar auditoria, declarar meta cumprida sem evidência.
+
+14. **Buchas Antigravity não acessam dados de empresas**: nada de consultar `ics_dev`/`ics_lab`/`ics_ops` nem ler `C:\ics\evidence`, `C:\ics\state` ou `C:\ics\data`. Trabalham com dados públicos de referência e fixtures inventados; a execução real é do gerente (ADR-007 emenda 1, ADR-008).
 
 ## Estados de uma informação (§9 do brief)
 `confirmado` · `provável` · `não localizado` · `não verificado` · `conflitante` · `desatualizado` · `não aplicável`
