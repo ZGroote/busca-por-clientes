@@ -22,7 +22,7 @@ try {
   Set-Content -Path $pwfile -Value $adminPass -Encoding ascii
   foreach ($cluster in @(@{Name='ops';Port=5433},@{Name='labdev';Port=5434})) {
     $data = Join-Path $Root "data\$($cluster.Name)"
-    if (!(Test-Path (Join-Path $data 'PG_VERSION'))) { & (Join-Path $bin 'initdb.exe') -D $data -U ics_admin --pwfile=$pwfile --auth-local=scram-sha-256 --auth-host=scram-sha-256; if ($LASTEXITCODE) { throw "initdb falhou: $($cluster.Name)" } }
+    if (!(Test-Path (Join-Path $data 'PG_VERSION'))) { & (Join-Path $bin 'initdb.exe') -D $data -U ics_admin -E UTF8 --locale-provider=icu --icu-locale=pt-BR --locale=C --pwfile=$pwfile --auth-local=scram-sha-256 --auth-host=scram-sha-256; if ($LASTEXITCODE) { throw "initdb falhou: $($cluster.Name)" } }
     $conf = Join-Path $data 'postgresql.conf'
     $settings = @("listen_addresses = '127.0.0.1'", "port = $($cluster.Port)", "password_encryption = 'scram-sha-256'", "shared_buffers = '256MB'")
     foreach ($setting in $settings) { $key = ($setting -split '=')[0].Trim(); $lines = @(Get-Content $conf | Where-Object { $_ -notmatch "^\s*#?\s*$([regex]::Escape($key))\s*=" }); $lines += $setting; Set-Content -Path $conf -Value $lines -Encoding ascii }
@@ -43,7 +43,11 @@ try {
     if ($LASTEXITCODE) { throw "Falha ao criar role $($spec.Role)" }
     $exists = & (Join-Path $bin 'psql.exe') -X -At -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c "SELECT 1 FROM pg_database WHERE datname='$($spec.Db)'"
     if ($LASTEXITCODE) { throw "Falha ao verificar banco $($spec.Db)" }
-    if (!$exists) { & (Join-Path $bin 'createdb.exe') -h 127.0.0.1 -p $spec.Port -U ics_admin -O $owner $spec.Db; if ($LASTEXITCODE) { throw "Falha ao criar banco $($spec.Db)" } }
+    if (!$exists) {
+      $createDb = "CREATE DATABASE $($spec.Db) OWNER $owner ENCODING 'UTF8' LOCALE_PROVIDER icu ICU_LOCALE 'pt-BR' LOCALE 'C' TEMPLATE template0"
+      & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c $createDb
+      if ($LASTEXITCODE) { throw "Falha ao criar banco UTF8/ICU $($spec.Db)" }
+    }
     & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d postgres -c "ALTER DATABASE $($spec.Db) OWNER TO $owner" -c "REVOKE CONNECT ON DATABASE $($spec.Db) FROM PUBLIC, ics_$($spec.Name)" -c "GRANT CONNECT ON DATABASE $($spec.Db) TO $owner, $app"
     if ($LASTEXITCODE) { throw "Falha ao configurar banco $($spec.Db)" }
     & (Join-Path $bin 'psql.exe') -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -p $spec.Port -U ics_admin -d $spec.Db -c "ALTER SCHEMA public OWNER TO $owner" -c 'REVOKE CREATE ON SCHEMA public FROM PUBLIC' -c "GRANT USAGE ON SCHEMA public TO $app" -c "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO $app" -c "GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO $app" -c "ALTER DEFAULT PRIVILEGES FOR ROLE $owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO $app" -c "ALTER DEFAULT PRIVILEGES FOR ROLE $owner IN SCHEMA public GRANT USAGE, SELECT, UPDATE ON SEQUENCES TO $app" -c 'CREATE EXTENSION IF NOT EXISTS postgis' -c 'CREATE EXTENSION IF NOT EXISTS pgcrypto' -c 'CREATE EXTENSION IF NOT EXISTS unaccent' -c 'CREATE EXTENSION IF NOT EXISTS pg_trgm'

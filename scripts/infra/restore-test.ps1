@@ -75,6 +75,7 @@ try {
         }
     }
     foreach ($s in @(@{db='ics_ops';port=5433;folder='ops'},@{db='ics_dev';port=5434;folder='dev'},@{db='ics_lab';port=5434;folder='lab'})) {
+        Write-Output "Restore-test iniciando: $($s.db)"
         $file = Get-ChildItem (Join-Path $backupRoot $s.folder) -Filter '*.dump' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (!$file) { Write-Error "Sem dump para $($s.db)"; $failed = $true; continue }
         $temp = 'ics_restore_' + [guid]::NewGuid().ToString('N').Substring(0,12)
@@ -97,7 +98,7 @@ try {
             }
             Write-Output "$($s.db): restore OK; $($sourceTables.Count) tabelas comparadas por contagem de linhas; PostGIS=$extension"
         }
-        catch { Write-Error "$($s.db): $_"; $failed = $true }
+        catch { Write-Output "$($s.db): restore FAILED: $_"; $failed = $true }
         finally {
             & (Join-Path $bin 'dropdb.exe') -h 127.0.0.1 -p $s.port -U ics_admin --if-exists $temp
             if ($LASTEXITCODE) { $failed = $true }
