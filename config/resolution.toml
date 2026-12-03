@@ -1,5 +1,7 @@
 [autoridade]
 default = ["receita_cnpj", "ibge_cnefe", "ibge_api", "geofabrik", "common_crawl"]
+geo = ["geocode_cnefe"]
+geo_casamento = ["geocode_cnefe"]
 
 [verificacao]
 por_presenca = ["receita_cnpj"]

@@ -4,12 +4,14 @@
 # Dados Abertos CNPJ. Arquivos grandes exigem streaming.
 # https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm
 # Limites aprovados na ADR-010.
+# rpd: ADR-010, revisão de 2026-12-03 (pedido do operador): 600, +100 a cada 24 h sem 429/403/503, até 720;
+# ao primeiro 429/403/503 volta a 120.
 [sources.receita_cnpj]
 enabled = true
 allowed_hosts = ["arquivos.receitafederal.gov.br"]
 rpm = 1
 rph = 30
-rpd = 120
+rpd = 600
 min_interval_s = 60
 timeout_s = 60
 max_retries = 1
@@ -19,7 +21,7 @@ user_agent = "ICS/0.0.1"
 # IBGE CNEFE, com atribuição ao IBGE.
 # https://ftp.ibge.gov.br/Cadastro_Nacional_de_Enderecos_para_Fins_Estatisticos/Censo_Demografico_2022/
 [sources.ibge_cnefe]
-enabled = false
+enabled = true
 allowed_hosts = ["ftp.ibge.gov.br"]
 rpm = 1
 rph = 6

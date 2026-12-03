@@ -1197,3 +1197,72 @@ def test_30_r12_g_presenca_confirma_observacao_vista_na_referencia(db):
     assert old_row["ultima_confirmacao"] == MAR
     assert (new_row["observation_id"], new_row["ultima_confirmacao"]) == (new, may)
     assert _one(app, MAR, before)["ultima_confirmacao"] == MAR
+
+
+def test_f108_geo_ponto_casamento_e_ausencia_sao_visiveis_no_estado_em(db, tmp_path):
+    from ics.temporal import load_config
+
+    app, owner, *_ = db
+    _config(app, tmp_path, load_config, authority=(RECEITA, WEB, "geocode_cnefe"))
+    migration = (ROOT / "db" / "migrations" / "0202_cnefe_endereco.sql").read_text(encoding="utf-8")
+    owner.execute(migration, prepare=False)
+
+    cases = [
+        ("numero_exato", (-47.89, -22.01), 1, 0, None),
+        ("logradouro_cep", (-47.90, -22.02), 2, 12, None),
+        ("nao_localizado", None, None, None, "desconhecido"),
+    ]
+    observations = []
+    for index, (level, point, nv, distance, absence) in enumerate(cases, start=1):
+        entity = _entity(app, f"AB12CD34{index:04d}99")
+        address_id = _record(app, entity, _address(f"Rua Teste {index}"), JAN,
+                             attr="endereco")["observation_id"]
+        run = _run(app, "geocode_cnefe")
+        metadata = {
+            "nivel": level, "nv_geo_coord": nv,
+            "cnefe_ref": {"sha256": DIGEST, "source_rows": [index]},
+            "distancia_numeros": distance,
+        }
+        evidence_ref = json.dumps({"object_sha256": DIGEST, "match_level": level})
+        app.execute(
+            """SELECT * FROM registrar_observacao(
+                   %s, 'geo', NULL, 'geocode_cnefe', %s, %s, 'p1', 'e1',
+                   p_estado => %s, p_precisao => %s, p_evidence_sha256 => %s,
+                   p_evidence_ref => %s,
+                   p_valor_geom => CASE WHEN %s::double precision IS NULL THEN NULL
+                       ELSE ST_SetSRID(ST_MakePoint(%s, %s), 4326) END,
+                   p_origem_observation_id => %s, p_ausencia => %s)""",
+            (entity, JAN, run, "nao_localizado" if absence else "provavel", nv,
+             DIGEST, evidence_ref, point[0] if point else None,
+             point[0] if point else None, point[1] if point else None, address_id, absence),
+        )
+        app.execute(
+            """SELECT * FROM registrar_observacao(
+                   %s, 'geo_casamento', %s, 'geocode_cnefe', %s, %s, 'p1', 'e1',
+                   p_estado => %s, p_precisao => %s, p_evidence_sha256 => %s,
+                   p_evidence_ref => %s)""",
+            (entity, Jsonb(metadata), JAN, run, "nao_localizado" if absence else "confirmado",
+             nv, DIGEST, evidence_ref),
+        )
+        published = _publish(app, run)
+        state = app.execute(
+            """SELECT * FROM estado_em(%s, %s)
+               WHERE entity_id = %s AND atributo IN ('geo', 'geo_casamento')""",
+            (date.today(), published, entity),
+        ).fetchall()
+        by_attribute = {row["atributo"]: row for row in state}
+        assert set(by_attribute) == {"geo", "geo_casamento"}
+        geo = by_attribute["geo"]
+        assert geo["fonte"] == "geocode_cnefe"
+        assert geo["ausencia"] == absence
+        assert geo["estado"] == ("nao_localizado" if absence else "provavel")
+        if point:
+            assert geo["valor"] == {"type": "Point", "coordinates": list(point)}
+            assert app.execute("SELECT origem_observation_id FROM observation WHERE id = %s",
+                               (geo["observation_id"],)).fetchone()["origem_observation_id"] == address_id
+        else:
+            assert geo["valor"] is None
+        assert by_attribute["geo_casamento"]["valor"] == metadata
+        observations.append((entity, level, geo["observation_id"]))
+
+    assert [entry[1] for entry in observations] == ["numero_exato", "logradouro_cep", "nao_localizado"]

@@ -236,7 +236,9 @@ def test_default_config_works_outside_repo(tmp_path, monkeypatch):
     with Fetcher().config_path.open("rb") as config:
         sources = tomllib.load(config)["sources"]
     assert set(sources) == {"receita_cnpj", "ibge_cnefe", "ibge_api", "geofabrik", "common_crawl"}
-    assert all(source["enabled"] is (name == "receita_cnpj") for name, source in sources.items())
+    assert {name for name, source in sources.items() if source["enabled"]} == {
+        "receita_cnpj", "ibge_cnefe",
+    }
     assert all(source["allowed_hosts"] for source in sources.values())
 
 
