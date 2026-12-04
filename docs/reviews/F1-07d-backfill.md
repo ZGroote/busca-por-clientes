@@ -56,3 +56,7 @@ Reinício em 2026-12-03 13:39:47 (ADR-010 revista, pedido do operador): `rpd` 12
 
 Sem 429/403/503; falhas de transporte. B4 (bloco 2) saiu às 00:18 com `exit 1`: `Estabelecimentos0.zip` de 2024-05 falhou nas 3 tentativas no meio do corpo (timeout de leitura / ZIP truncado). A carga do LAB (2026-11) teve 2 timeouts de conexão seguidos (~00:06 e 00:18), com 4 de 10 arquivos em cache. Publicado até 2024-04; nada parcial em disco. Plano aprovado pelo Maestro: relançar o B4 às 01:30; se o primeiro arquivo baixar inteiro, retomar o LAB em seguida; se falhar, parar até 07:00 e tentar uma vez; se falhar de novo, avisar. Sem sondagem extra e sem mexer em timeout ou limite.
 Resultado: o relançamento das 01:30 baixou `Estabelecimentos0` de 2024-05 inteiro (500 s); LAB retomado em seguida. A janela de instabilidade foi de ~00:00 a no máximo 01:30.
+
+## Anomalia da fonte em 2024-10 (2026-12-04)
+
+O `Estabelecimentos3.zip` oficial veio com 6.298.367 linhas (os demais, 4.753.435) e repete 7.647 linhas do `Estabelecimentos4.zip` do recorte, idênticas coluna a coluna. A carga falhou ("Conteúdo divergente para a mesma chave no lote 30": o hash de evidência difere por arquivo). Nada publicado; execução marcada `falhou`. 2024-09 não tem repetição. Correção proposta (aguarda commit): linha idêntica conta uma vez e é registrada em `linhas_repetidas_identicas`; mesma chave com conteúdo diferente continua falhando.
