@@ -7,3 +7,5 @@
 4. Conta na primeira linha desde a abertura da página, sem nenhuma ação, e segue contando em linha já concluída.
 
 **Rodada 2: aceita.** Os 4 pontos corrigidos (lidos no código); 2 testes passaram e `node --check` no JavaScript gerado passou (relato do executor). **Não testado num navegador:** o operador deve conferir cronômetro, retomada e exportação com as primeiras 2–3 linhas antes de rotular as 100. Limite conhecido: aba esquecida aberta numa linha incompleta continua contando. Falta gerar o CSV de entrada com a amostra (ADR-011), que não é desta tarefa.
+
+Conferido por mim: `node --check` no JavaScript gerado passa. O executor corrigiu o próprio relato (a primeira extração tinha falhado).
