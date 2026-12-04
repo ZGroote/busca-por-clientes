@@ -149,6 +149,8 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
 **Limites da fonte `receita_cnpj` (decisão do Maestro):** 1 requisição por vez, intervalo mínimo 60 s, `rph=30`, `rpd=120` (~30 min de espera por mês; backfill de 43 meses em ~9 dias). São arquivos publicados justamente para download em lote; o gargalo real é a banda. Qualquer 429/503 ou queda de desempenho do servidor → backoff/suspensão do `fetch` (ADR-005) e revisão destes números.
 **Consequência.** Tráfego estimado ~267 GB para o recorte (extrapolado, F0-09) + upload equivalente para os originais. Ritmo controlado pelos limites da fonte `receita_cnpj` (ADR-005).
 
+- **Defeito da fonte, 2024-10 (registrado em 2026-12-04):** o `Estabelecimentos3.zip` oficial tem 6.298.367 linhas (os demais, 4.753.435) e repete 7.647 linhas do `Estabelecimentos4.zip` no recorte, idênticas coluna a coluna. Linha idêntica passa a contar uma vez, registrada em `linhas_repetidas_identicas`; mesma chave com conteúdo diferente continua falhando o lote (commit `c6583cd`).
+
 ## ADR-011 — Metodologia do piloto de 300 (2026-12-03, após 3ª consulta ao conselheiro GPT)
 - Três etapas separadas: **descoberta** (candidatos: OSM, domínio de e-mail), **associação** (o candidato é deste estabelecimento?) e **verificação** (evidência no próprio site/página). Vários candidatos por estabelecimento são permitidos; `inconclusivo` é resultado válido.
 - Amostra **estratificada aleatória** (semente fixa) por segmento × relevância × natureza, incluindo empresas sem nenhum candidato.
