@@ -12,6 +12,7 @@ from datetime import date
 from datetime import UTC, datetime, timedelta
 import gzip
 from time import monotonic, sleep
+from urllib.parse import urlsplit
 
 from test_schema_temporal import cluster, db as temporal_db, _entity
 
@@ -439,3 +440,47 @@ def test_sinal_de_formulario_so_vale_dentro_de_formulario():
     found = lambda html: analyze_html(html, segment="industria", url="https://x.invalid/").protocol_features
     assert "orcamento_online" not in found("<p>Meu profile e minha file</p><footer>CNPJ, quantidade</footer>")
     assert "orcamento_online" in found('<form><input type="file" name="desenho"></form>')
+
+
+class _Storage:
+    config = type("Config", (), {"cold_remote": "crypt:test"})()
+
+    def __init__(self, _path):
+        pass
+
+    def put(self, body, **kwargs):
+        return hashlib.sha256(body).hexdigest()
+
+    def pack(self, group):
+        return []
+
+    def upload_pending(self, **kwargs):
+        return {"verified": [], "failed": [], "errors": {}}
+
+
+@pytest.mark.parametrize("home_cnpj, expected", [
+    ("", ["/contato", "/sobre", "/termos", "/privacidade"]),
+    ("<p>CNPJ 11.222.333/0001-81</p>", ["/contato", "/sobre", "/servicos", "/produtos"]),
+])
+def test_cinco_paginas_do_config_e_servicos_antes_de_termos_com_cnpj(tmp_path, monkeypatch, home_cnpj, expected):
+    from ics.site_verifier import _Reply
+
+    home = home_cnpj + "".join(f'<a href="/{n}">{n}</a>' for n in
+                               ("privacidade", "produtos", "termos", "servicos", "sobre", "contato"))
+    asked = []
+
+    def transport(url, *args):
+        path = urlsplit(url).path
+        if path == "/robots.txt":
+            return _Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /")
+        asked.append(path)
+        return _Reply(200, {}, (home if path in ("", "/") else "<p>pagina</p>").encode())
+
+    config = tmp_path / "sources.toml"
+    config.write_text('[sources.site_estabelecimento]\nenabled = true\nmax_pages = 5\n', encoding="utf-8")
+    assert SiteVerifier(state_path=tmp_path / "a.sqlite").max_pages == 5
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0,
+                            transport=transport, storage=_Storage(tmp_path))
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
+    verifier.check_candidate("https://loja.example.com.br/")
+    assert asked[1:] == expected

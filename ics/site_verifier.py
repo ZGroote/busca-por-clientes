@@ -48,6 +48,14 @@ SITE_PLATFORMS = ROOT / "config" / "site_platforms.toml"
 PROTOCOLS = ROOT / "config" / "protocolos.toml"
 
 
+def _configured_max_pages(path):
+    try:
+        with Path(path).open("rb") as file:
+            return int(tomllib.load(file)["sources"][SOURCE]["max_pages"])
+    except (OSError, KeyError, ValueError):
+        return 3  # sem configuração válida fica o limite mais conservador
+
+
 class SiteVerificationError(RuntimeError):
     """Falha tipada ao verificar o candidato."""
 
@@ -478,12 +486,14 @@ def _request_pinned(url: str, address: str, timeout: float) -> _Reply:
 
 class SiteVerifier:
     def __init__(self, *, state_path=Path(r"C:\ics\state\fetch.sqlite3"), storage=None,
-                 transport=None, max_pages=3, min_interval_s=10, timeout_s=20,
+                 transport=None, max_pages=None, min_interval_s=10, timeout_s=20,
                  config_path=ROOT / "config" / "sources.toml",
                  platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
         self.state_path = Path(state_path)
         self.storage = storage
         self.transport = transport or _request_pinned
+        if max_pages is None:
+            max_pages = _configured_max_pages(config_path)
         self.max_pages = max_pages
         self.min_interval_s = min_interval_s
         self.timeout_s = timeout_s
@@ -656,10 +666,15 @@ class SiteVerifier:
         read_urls = [url]
         read_categories = {_priority_category(url)} - {None}
         prioritized_unread = False
-        for category, (href, _) in prioritized:
+        while prioritized:
             if len(analyses) >= self.max_pages:
                 prioritized_unread = True
                 break
+            order = priority_order
+            if any(item.cnpjs for item in analyses):  # titularidade já tem prova: funcionalidades primeiro
+                order = ("contato", "sobre", "servicos", "produtos", "termos", "privacidade")
+            category, (href, _) = prioritized.pop(
+                min(range(len(prioritized)), key=lambda i: order.index(prioritized[i][0])))
             target = urljoin(url, href)
             try:
                 if target in visited or registrable_domain(self.validate_url(target).hostname) != base_domain:
