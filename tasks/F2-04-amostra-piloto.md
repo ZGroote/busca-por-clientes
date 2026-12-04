@@ -1,0 +1,6 @@
+# F2-04 — Amostra do piloto e métricas (dono e executor: Gerente Claude; ADR-011)
+Código que saiu da F2-02 por escopo. Escrever agora com dados inventados; **rodar só depois** do B4, da recriação do DEV em UTF8 e da nova rodada de F1-08/09/10.
+- `scripts/piloto/amostra.py`: população = estabelecimentos ativos e elegíveis do F1-09. Sorteio estratificado de **300** por segmento × relevância, com semente registrada, cobrindo ≥ 6 segmentos (brief). Os estratos incluem a variável "tem candidato a site" (sim/não), para que os sem candidato entrem na proporção real, e não só como cota simbólica. Dentro dos 300, sorteia a **subamostra de 100** do padrão-ouro, também estratificada. Saídas: `C:\ics\run\piloto\amostra.csv` (300, com os ids) e `C:\ics\run\gabarito\entrada.csv` (100, só as colunas da F2-03).
+- `scripts/piloto/metricas.py`: lê o CSV exportado do gabarito e as observações do sistema. Calcula, por segmento e no total, precisão, recall, cobertura, abstenção e falsos positivos, com intervalo de confiança (Wilson), e a fração sem candidato.
+- Testes com população inventada: proporções por estrato, semente reproduzível, 100 ⊂ 300, estrato pequeno não some.
+Sem commit de código (o Maestro revisa).
