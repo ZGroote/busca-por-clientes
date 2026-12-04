@@ -2,24 +2,31 @@
 
 Gerente Claude, 2026-12-04. Base: ADR-013 item 7. **Rascunho técnico; não é parecer jurídico.** Recomenda-se revisão por advogado antes do primeiro contato (que é decisão e ato do operador, fora deste projeto).
 
-## 0. Decisões (2026-12-04, via Maestro)
+## 0. Decisões do operador (2026-12-04, via Maestro)
 | Item | Situação |
 |---|---|
-| Retenção de contato: 12 meses | **aprovada** pelo operador |
-| MEI e empresário individual fora da base de contato | **provisória** (Maestro, lado conservador); falta o operador confirmar |
-| Controlador (razão social e CNPJ) | **pendente** com o operador |
-| E-mail do titular | **pendente**; será um e-mail da Conecta, endereço não definido |
+| Controlador | **definido**: a empresa Conecta Imóveis 3D, com o operador como responsável; razão social e CNPJ **a preencher** |
+| E-mail do titular | **a definir** |
+| Coleta de canais corporativos | **liberada** (site, telefone comercial, e-mail do domínio da empresa, formulário): a lista é para consulta do operador |
+| Bloqueio | **nenhum contato antes de o aviso de privacidade estar publicado com o e-mail definido**; trava na exportação para o CRM (0.1) |
+| MEI e empresário individual | **fora** da base de contato nesta fase (confirmado) |
+| EUA | regras refeitas para os padrões de lá (CAN-SPAM e leis estaduais de privacidade) **antes de coletar qualquer contato americano** |
+| Retenção de contato: 12 meses | mantida |
 | Formato de saída | o nosso (empresa, empreendimento, 3 dimensões, evidências); conversor para o CRM fica para depois; contrato do conecta-crm é decisão do operador em outro projeto |
 | Evidência do inventário | HTML guardado como no verificador: cifrado (`crypt:evidence`), 90 dias |
 
-**Até haver controlador e e-mail do titular, nenhum contato é coletado.** Universo, empreendimentos e etapas seguem.
+A liberação da coleta não habilita fonte: `site_inventario` e `site_estabelecimento` seguem desabilitadas até OK próprio.
 
-## 0.1 Condições antes de coletar contato
-Nenhum contato é coletado antes de o operador definir:
-1. quem é o **controlador** (nome ou razão social e CNPJ da Conecta);
-2. o **canal do titular** (um e-mail dedicado basta para começar);
+## 0.1 Trava de exportação para o CRM
+Requisito para o exportador (**ainda não implementado**; o conversor não existe):
+- Só exporta contato, ou qualquer canal, se estiverem registrados **o e-mail do titular** e **a URL do aviso de privacidade publicado** contendo esse e-mail.
+- Faltando um dos dois, **recusa** (falha fechada); não há opção para pular.
+- A conferência de que o aviso está no ar é um ato registrado com data; o sistema não publica nada.
+- Soma-se à lista de supressão (seção 3); uma não substitui a outra.
+- O mesmo bloqueio vale fora do sistema: o operador não contata empresa da lista antes disso.
+- Teste mínimo: sem e-mail ou sem URL do aviso, a exportação recusa.
 
-(Retenção de contato já aprovada: 12 meses.)
+Até a publicação, os canais coletados ficam só para consulta do operador.
 
 ## 1. O que a lei exige (lido em 2026-12-04)
 Fonte: [Lei 13.709/2018 compilada](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/L13709compilado.htm).
@@ -44,7 +51,7 @@ Identificar **empresas** que lançam imóveis e a situação de seus empreendime
 | Site, telefone comercial, e-mail **do domínio da empresa**, formulário | sim, um canal basta | publicados pela própria empresa, com URL e data |
 | E-mail cadastral da Receita | só se for do domínio da empresa | provedor gratuito fica fora |
 | Nome, cargo, perfil ou telefone de funcionário | **não** | removido antes de gravar, inclusive nos trechos de evidência |
-| Empresário individual e MEI | **fora da base de contato** (provisório) | razão social é o nome da pessoa (às vezes com CPF); canais costumam ser pessoais. Contar no universo, sem contato |
+| Empresário individual e MEI | **fora da base de contato** nesta fase | razão social é o nome da pessoa (às vezes com CPF); canais costumam ser pessoais. Contar no universo, sem contato |
 
 Alternativas menos invasivas já adotadas: só fontes públicas e corporativas; nenhum enriquecimento comprado; nada de redes sociais de pessoas.
 
@@ -54,7 +61,7 @@ Alternativas menos invasivas já adotadas: só fontes públicas e corporativas; 
 - **Salvaguardas:** só canais genéricos (`contato@`, `comercial@`, `vendas@`); e-mail que pareça nominal não é guardado; nenhum envio feito pelo sistema; aviso de privacidade; oposição em um passo e lista de supressão; retenção curta de contatos; acesso só do operador; evidência cifrada fora da máquina; nenhum dado sensível.
 
 ### 2.4 Conclusão (proposta)
-Legítimo interesse **adequado** para a finalidade 2.1, **condicionado** às salvaguardas acima. Se alguma não puder ser cumprida, não coletar o contato. Refazer o teste: após o piloto das 3 cidades, ao mudar a finalidade ou os dados, e antes dos EUA (outras leis; **não pesquisadas**).
+Legítimo interesse **adequado** para a finalidade 2.1, **condicionado** às salvaguardas acima. Se alguma não puder ser cumprida, não coletar o contato. Refazer o teste: após o piloto das 3 cidades, ao mudar a finalidade ou os dados, e antes dos EUA (CAN-SPAM e leis estaduais de privacidade, **ainda não pesquisadas**): nenhum contato americano é coletado antes disso.
 
 ## 3. Lista de supressão
 **Objetivo:** quem pediu para sair não volta por reimportação, nova coleta ou recriação do banco.
@@ -78,7 +85,7 @@ Legítimo interesse **adequado** para a finalidade 2.1, **condicionado** às sal
 
 ## 5. Aviso de privacidade (rascunho para publicar no site do controlador)
 > **Como tratamos dados de empresas do setor imobiliário**
-> **Quem somos:** [razão social, CNPJ]. **Contato para privacidade:** [e-mail].
+> **Quem somos:** Conecta Imóveis 3D [razão social e CNPJ a preencher]. **Contato para privacidade:** [e-mail].
 > **O que fazemos:** reunimos informações públicas sobre incorporadoras, loteadoras e construtoras e seus empreendimentos para avaliar se nossos serviços de maquete e tour 3D podem ser úteis a elas.
 > **Dados:** identificação da empresa, empreendimentos e etapa, e canais comerciais publicados pela própria empresa. Não coletamos dados sensíveis nem cadastramos funcionários.
 > **Fontes:** cadastro CNPJ da Receita Federal, dados abertos de licenciamento e o site da empresa.
