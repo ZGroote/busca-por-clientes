@@ -1,45 +1,40 @@
-# STATUS
+# STATUS (atualizado em 2026-12-04, 01:10)
 
-**Fase atual:** 0 — pesquisa e arquitetura. Coleta massiva: **proibida** até validar protocolos no piloto.
+**Fase atual:** **1 — Base territorial: concluída no DEV** (importação, classificação, normalização, georreferenciamento, território e persistência bitemporal). Precisa ser refeita no DEV UTF8 depois do backfill. **Fases 2 e 3** (descoberta digital e investigação determinística): código pronto, em validação no **piloto de 300**.
+Coleta massiva: **proibida** até o piloto validar os protocolos (ADR-011). O piloto roda **em paralelo** com o backfill, no LAB (ciclo 0), sem esperar o histórico.
 
-## Tarefas
-| ID | Tarefa | Dono | Estado | Entregável |
-|---|---|---|---|---|
-| F0-01 | Postgres+PostGIS portátil, 2 clusters, 3 bancos, backup+restore | Gerente Codex | **feito** (verificado pelo Maestro: PostGIS 3.6.2, isolamento, 127.0.0.1, tarefas agendadas) | `scripts/infra/`, `docs/ENVIRONMENTS.md` |
-| F0-01b | Ajustes de infra pós-revisão (roles owner/app, globals, migrações, rclone, RECOVERY) | Gerente Codex | **feito** — backup cifrado no Drive (OAuth próprio), restore remoto ok | idem + `db/migrations/` |
-| F0-02 | Viabilidade CNPJ Receita → São Carlos | Bucha Antigravity | em correção (F0-07b) | `docs/research/cnpj-receita.md` |
-| F0-03 | Registro de fontes + termos de uso | Bucha Antigravity | em correção (F0-07b) | `docs/research/fontes.md` |
-| F0-04 | Inspecionar ZGroote/kit-telemetria | Bucha Codex | **feito** (aceito: reaproveitar desenho de eventos+agregações SQL) | `docs/research/kit-telemetria.md` |
-| F0-05 | Revisão crítica da fundação | Gerente Claude | **feito** → ADRs 001–005 emendadas | `docs/reviews/F0-05-fundacao.md` |
-| F0-06 | Limites/termos dos provedores + capacidades do Maestri | Gerente Claude | **feito** → ADR-007 | `docs/research/provedores.md` |
-| F0-07 | Revisão de F0-02/03 | Gerente Claude | **aceito com ressalvas** (CNEFE p/ geo; Nominatim/Overpass públicos não; CNPJ alfanumérico = texto) | `docs/reviews/F0-07-fontes.md` |
-| F1-01 | `ics/fetch.py` (ADR-005) | Bucha Codex → rev. Gerente Claude | **feito** (ressalvas viram F1-05) | `ics/fetch.py`, `tests/test_fetch.py` |
-| F1-02 | `ics/storage.py` HOT/COLD (ADR-006) | Bucha Antigravity 2 → rev. Gerente Claude | **feito** — COLD não ligado até teste rclone real |
-| F1-05 | Integração fetch+storage, streaming, allowed_hosts, reativação | Gerente Claude + T1/T2 | **feito** (rclone crypt validado em pasta local; Drive real pendente OAuth) | `ics/fetch.py`, `ics/storage.py` |
-| F1-06a | Núcleo temporal bitemporal (ADR-009 rev.3) | Gerente Claude + T1/T2 | **feito** (23 testes, 42 mutações) |
-| F1-06b | Fila, telemetria, catálogo PG, trigram | Gerente Codex | **feito** (0200/0201, só DEV) | `db/migrations/` |
-| F1-07 | Importador CNPJ São Carlos (ADR-010) | Gerente Claude + T1/T2 | **feito** — DEV 2026-11: 121.313 estab. (48.251 ativos) |
-| F1-07b/c | Saneamento, R12 precedência por publicação, replay sem rede, arquivamento nacional | Gerente Claude + T1/T2 | **feito** |
-| F1-08 | Geolocalização por CNEFE 2022 (níveis de casamento, sem serviço externo) | Gerente Codex + buchas | **feito** (refazer após B4) | `tasks/F1-08-geolocalizacao.md` |
-| F0-11 | Bancos em UTF8/ICU pt-BR | Gerente Codex | **feito** OPS/LAB; DEV após B4 | `scripts/infra/recreate-db.ps1` |
-| F1-09 | Classificação (segmento, relevância=prioridade, operação) | Gerente Claude + buchas | **feito** | `ics/classify.py` |
-| F1-10 | Território por setor censitário + mapa offline | Gerente Claude + buchas | **feito** (bairro declarado a normalizar) | `ics/geo/territorio.py` |
-| F0-10 | Pesquisa do piloto (fontes, protocolo de evidência, Common Crawl) | Gerente Claude + buchas | **feito** | `docs/research/` |
-| F1-07f | R12 por referência + intervalo Simples/MEI + estado atual materializado | Gerente Claude + T1/T2 | em execução (aplica após B4) | `db/pendentes/` |
-| F1-11 | Sites e POIs do OSM (Geofabrik) | Gerente Codex + buchas | em execução | `ics/osm_sites.py` |
-| F1-07d | Backfill 43 meses (2023-05→2026-11) em DEV + originais no COLD | Gerente Claude + T1/T2 | em execução (≥8 dias; relatório a cada 10 meses) | `ics/importers/cnpj.py` | `ics/storage.py`, `tests/test_storage.py` |
-| F0-08 | Layout oficial do CNPJ | Bucha Antigravity → rev. Gerente Claude | **aceito c/ ressalvas** (parser desbloqueado; PDF sem tipo/tamanho) | `docs/research/cnpj-layout.md` |
-| F1-03 | Coletor de tokens por tarefa (logs locais) | Bucha Codex T1 → rev. Gerente Claude | **feito** | `ics/usage.py` |
-| F1-04 | Adaptadores de provedor (ADR-007) | Bucha Codex T2 → rev. Gerente Claude | **feito** — antigravity desabilitado no OPS (emenda 1) | `ics/providers/` |
+## Progresso
+| Frente | Estado | Números |
+|---|---|---|
+| **Backfill histórico** (F1-07d) | 12 de 43 meses (**28%**), de 2023-05 a 2024-04. Pausado por instabilidade da Receita desde 00:00 de 04/12; retomada às 01:30 | 98.199 estabelecimentos no histórico, 41.800 ativos; 0 sumiços, 0 bloqueios; originais cifrados no COLD (cerca de 5,6 GB/mês, Drive com 4,9 TB livres) |
+| **Geolocalização** (F1-08, DEV, 2026-11) | feita; refazer depois do backfill | 41.505 ativos: 63% no número exato, 15% no logradouro, 19% no CEP, 2% não localizados |
+| **Classificação** (F1-09) | feita (segmentos v4, com indústria) | 41.809 ativos, 40.319 elegíveis; "outros" em 38% antes da indústria |
+| **Território** (F1-10) | feito | 95,3% em setor censitário |
+| **Ciclo 0 no LAB** (C0) | carregando 2026-11 (4 de 10 arquivos); pausado com o backfill | migrações 0105 e 0203 aplicadas no LAB sem erro |
+| **Mapa OSM** (F1-11) | código pronto; download na janela de 04/12, 23:30 (rotina agendada) | 2 tentativas anteriores truncadas, registradas no ledger |
+| **Consulta da cidade** (`estado_em`) | 0105 pronta, aplica depois do backfill | 528 s → 79 s com 12 meses, sem materializar |
 
-Revisão de F0-02..04 por Gerente Claude quando entregues, em `docs/reviews/`.
-Na revisão de F0-03, cobrar: frequência de atualização, confiabilidade, permissão de armazenamento, estado operacional (§6) e fontes de georreferenciamento (CNEFE/IBGE, Nominatim em lote).
+## Piloto de 300 (ADR-011 e ADR-012)
+Peças prontas e commitadas: verificador de sites (F2-02, 02b e 02c), Wikidata (F1-12), tecnologias (F3-01), protocolos de 16 segmentos (F3-02), motor de oportunidades (F3-03), amostra e métricas (F2-04), página do gabarito (F2-03, testada pelo operador) e orquestrador (F2-05).
+Sequência: amostra do C0 → modo seco nos 300 → verificador nas **20 primeiras** (liberado pelo operador, emenda 3) → revisão com o operador → os 280 restantes → gabarito cego de 100 pelo operador → métricas (precisão, recall, cobertura, abstenção, por segmento).
+
+## Agentes
+| Quem | Agora |
+|---|---|
+| Gerente Claude | backfill, ciclo 0 e revisões; comanda Antigravity 3–5, T1, T2 e Pesquisador Codex |
+| Gerente Codex | download do OSM na janela de 04/12, 23:30; comanda Bucha Codex e Antigravity 2 |
+| Pesquisador Codex (conta Codex 1, GPT-6-Luna medium) | livre |
 
 ## Pendências com o operador
-- **Padrão-ouro do piloto:** rotular 100 estabelecimentos às cegas quando o piloto estiver pronto (ADR-011). O Maestro prepara a planilha.
-- Backup remoto: Google Drive para Desktop instalado pelo operador (G:). Falta: operador guardar a senha do crypt fora do PC quando F0-01b gerar.
-- LGPD: padrão definido na ADR-008 (sem sócios/e-mail/telefone); operador pode revisar.
+- **Revisar os 20 primeiros sites** verificados no piloto, junto com o Maestro.
+- **Padrão-ouro:** rotular 100 estabelecimentos às cegas quando a amostra sair (página pronta).
+- Guardar fora do PC as cópias de `.env.crypt`, `rclone.conf` e `google-oauth.txt` (o pendrive de 32 GB serve).
+- Manter o PC na tomada e com a tampa aberta durante o backfill.
 
 ## Riscos abertos
-- Disco C: ~20 GB livres (limiares na ADR-003).
-- Isolamento de OPS só por banco/credencial, não por usuário Windows (risco aceito, ADR-002).
+- Instabilidade da Receita (timeouts sem bloqueio desde 04/12 00:00): retomar com calma, sem forçar.
+- Disco C: com 19,6 GB livres (limiares na ADR-003).
+- O DEV ainda está em WIN1252: recriar em UTF8 depois do backfill (F0-11).
+- Isolamento de OPS só por banco e credencial, não por usuário do Windows (risco aceito, ADR-002).
+
+Histórico das tarefas: `tasks/` e `docs/reviews/`. Decisões: `docs/DECISIONS.md`.
