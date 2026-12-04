@@ -189,3 +189,26 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
     - **Nome distintivo** (item 4): de razão social e nome fantasia saem sufixos societários, conectivos, a cidade, o nome da UF, palavras genéricas de ramo, tokens de 1 caractere e a lista (em `config/`, não no código) de palavras comuns demais: central, nova/novo, brasil, bom/boa, real, top, mais, master, prime, express, center, mega, super, ouro, sol, lider, arte, vida. Alfanuméricos curtos (`E2`) contam. Se não sobrar nada, o nome não conta. Todas as palavras restantes de **um** dos nomes devem aparecer inteiras no título ou cabeçalho, sempre junto com o domínio declarado e a cidade.
     - robots.txt com 429: não repete na execução e bloqueia o domínio até o `Retry-After`.
     - Protocolo genérico: 6 regras, confiança baixa, só para segmento sem protocolo próprio. **Depois deste item os critérios ficam congelados.**
+
+## ADR-013 — Frente "construtoras": empresas que lançam imóveis, Brasil e depois EUA (2026-12-04, pedido do operador; 6ª consulta ao conselheiro GPT)
+**Contexto.** O operador pediu um levantamento, estado por estado, de quase todas as incorporadoras, loteadoras e construtoras-incorporadoras: se estão construindo, em que etapa e se comprariam material para divulgar lançamentos (o produto é maquete e tour 3D, Conecta Imóveis 3D). Primeiro o Brasil, depois os EUA. O destino é o CRM da Conecta (`imobiliaria/conecta-crm`, contrato `research_result.schema.json`), onde o **operador** decide um contato frio futuro. Neste projeto continua proibido contatar empresas. O trabalho fica no branch `construtoras`, e o piloto de São Carlos e o B4 ficam pausados.
+**Decisão (com as 4 exigências do conselheiro):**
+1. **Universo nacional numa única passada** pela Receita (não 27 importadores): CNAE principal ou secundário 4110-7/00 (incorporação), 6810-2/03 (loteamento) e 4120-4/00 (construção de edifícios, marcada como `lancamento_nao_confirmado`). Sócios **só pessoa jurídica**. A entrega é por UF, mas a sede **não é** onde a empresa lança, e o local do empreendimento é um atributo separado.
+2. **Empreendimento é entidade própria**, separada de empresa, SPE, marca e canal comercial. As relações também são separadas e cada uma tem sua evidência: `socia_da_spe` (Receita), `incorporadora_responsavel`, `construtora_executora` e `marca_comercializadora` (documento ou site). Sócio PJ **nunca** vira automaticamente controlador ou "empresa-mãe". Tudo segue o modelo bitemporal (ADR-009).
+3. **SPE recente é sinal de investigação, nunca confirmação de obra.** As evidências seguem uma hierarquia: CNAE < SPE recente < alvará de aprovação < registro de incorporação < alvará de execução < divulgação de lançamento < relatório de obra < habite-se. Cada afirmação aponta para a sua fonte.
+4. **Três dimensões de progresso**, que não se excluem:
+   - regulatória: em aprovação, aprovado, licenciado;
+   - construtiva: não iniciada, em execução, concluída, paralisada;
+   - comercial: pré-lançamento, lançamento, em comercialização, esgotado.
+
+   O mapeamento para as etapas do CRM fica numa tabela de configuração.
+5. **Confiança e prioridade são separadas.** A prioridade comercial é hipótese e usa sinais como pré-lançamento recente, estande de vendas autorizado, vários lançamentos simultâneos, plantas só em 2D, tour 360° ou 3D já existente (investimento prévio, ou seja, um cliente mais maduro, não descartado) e site inacessível (informação insuficiente). "Não detectado" nunca vira "não tem" (ADR-012 emenda 4).
+6. **Site:** um protocolo de **inventário de empreendimentos**, separado da verificação de titularidade e do seu limite de 5 páginas, com os mesmos limites de cortesia, robots e SSRF.
+7. **LGPD:** legítimo interesse, com o teste de finalidade, necessidade e balanceamento documentado antes da coleta. Só canais corporativos: site, telefone comercial, e-mail do domínio da empresa e formulário. O e-mail cadastral fica fora quando não for do domínio da empresa, e nenhum nome de funcionário é guardado. Há uma **lista de supressão** persistente, que nenhuma reimportação reinsere, e um aviso de privacidade. O histórico econômico fica separado dos contatos, que têm retenção definida. A exclusão por LGPD alcança evidências, brutos e backups por procedimento controlado.
+8. **Ordem:**
+   1. universo nacional;
+   2. pesquisa das fontes municipais de licenciamento;
+   3. **piloto em São Carlos, Ribeirão Preto e São Paulo capital**, com empresas de portes diferentes, medindo cobertura, precisão da associação societária, identificação de empreendimentos e acerto de etapa;
+   4. expansão por estado;
+   5. EUA, com modelo próprio (alvarás mostram proprietário, requerente ou empreiteiro, não necessariamente o developer).
+**Revisão:** depois do piloto das 3 cidades.
