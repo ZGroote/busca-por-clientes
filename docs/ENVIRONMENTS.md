@@ -45,3 +45,16 @@ Fontes oficiais consultadas em 2026-12-03: [EDB PostgreSQL binaries](https://www
 - `stats.ps1` reportou 23.015.694.336 bytes livres e `actions=[]`. Os gatilhos de backup diário, restore-test semanal e startup no logon estão registrados; a verificação de startup passou sem criar alerta.
 - Rclone v1.76.0 está em `C:\ics\bin\rclone.exe`; o ZIP foi conferido com SHA-256 `8b4fd2737ade4e70c057ef4a49deb7cffe94b0fb9d7587c189d149823f21a1dc`. Os remotes `drive` (`drive.file`) e `crypt` foram preparados em `C:\ics\secrets\rclone.conf`; OAuth ainda não foi autorizado. Cópia/cryptcheck/retenção passaram apenas com backend local de teste.
 - O carregamento de `pgcrypto` falhou com o `libcrypto` 3.0.7 que estava na pasta `bin`; a cópia 3.5.9 do ZIP EDB 17.12-2, SHA-256 `520c8c6f19abb3b31fa83ec5e486e2f769eedd7593d94e60a7cda8a5bfb4df91`, carregou `pgcrypto.dll` e as quatro extensões foram criadas nos três bancos.
+
+## Verificador de sites (piloto): variáveis de ambiente
+
+O HTML temporário só é guardado se houver destino cifrado (ADR-012, emenda 1). Não existe `C:\ics\secrets\.env.storage`; na rodada do LAB de 2026-12-04 as variáveis foram definidas só no processo que rodou `scripts/piloto/rodar.py`:
+
+| Variável | Valor usado no LAB |
+|---|---|
+| `ICS_STORAGE_ROOT` | `C:\ics\evidence\lab` (o `rodar.py` já define pelo `--env`) |
+| `ICS_COLD_REMOTE` | `crypt:evidence/lab` |
+| `RCLONE_BIN` | `C:\ics\bin\rclone.exe` |
+| `RCLONE_CONFIG` | `C:\ics\secrets\rclone.conf` |
+
+Sem `ICS_COLD_REMOTE` começando com `crypt:`, o verificador falha **depois** de visitar o site. Defina as variáveis antes de ligar a fonte.
