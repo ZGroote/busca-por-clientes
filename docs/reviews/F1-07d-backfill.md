@@ -51,3 +51,7 @@ Reinício em 2026-12-03 13:39:47 (ADR-010 revista, pedido do operador): `rpd` 12
 - Faltam 33 meses, ~28 h no ritmo atual. Bloco 2 (2024-03..2024-12) iniciado em seguida.
 
 **Maestro (2026-12-03):** cota do COLD conferida por ele (`rclone about`: 5 TiB, 75 GiB usados), os ~240 GB cabem; envio mantido como está. A queda de 2023-12 fica registrada como **dado da fonte**, sem tratamento especial; ele supõe ser inaptidão em massa por omissão de declarações (hipótese, não verificada).
+
+## Instabilidade da Receita (2026-12-04, a partir de ~00:00)
+
+Sem 429/403/503; falhas de transporte. B4 (bloco 2) saiu às 00:18 com `exit 1`: `Estabelecimentos0.zip` de 2024-05 falhou nas 3 tentativas no meio do corpo (timeout de leitura / ZIP truncado). A carga do LAB (2026-11) teve 2 timeouts de conexão seguidos (~00:06 e 00:18), com 4 de 10 arquivos em cache. Publicado até 2024-04; nada parcial em disco. Plano aprovado pelo Maestro: relançar o B4 às 01:30; se o primeiro arquivo baixar inteiro, retomar o LAB em seguida; se falhar, parar até 07:00 e tentar uma vez; se falhar de novo, avisar. Sem sondagem extra e sem mexer em timeout ou limite.
