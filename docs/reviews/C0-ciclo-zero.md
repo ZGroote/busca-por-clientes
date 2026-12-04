@@ -35,7 +35,7 @@ Estratos da amostra (relevância × com candidato): alta 36 sem / 12 com; média
 4. `ics.osm_sites` só aceita `--env dev`: ciclo sem OSM.
 5. **Casamento por raiz espalha sites de instituição:** 13 estabelecimentos da raiz da USP receberam 56–57 sites cada (60 domínios). O verificador visitaria todos. Nenhum está na amostra (o único candidato Wikidata dela tem 1 site). Corrigir antes da amostra definitiva.
 6. Disco C: foi de 20 para 13 GB livres: `pagefile.sys` do Windows está em 25 GB; bancos DEV+LAB 4,1 GB (LAB 2,0 GB).
-7. **`ics.geo.cnefe --env lab` sobrescreveu `docs/reviews/F1-08-geolocalizacao.md`** (o relatório do DEV, commitado). Restaurei a versão do repo; a saída do LAB está em `C:\icsun\piloto\provisoria\F1-08-geolocalizacao-lab.md`. O caminho do relatório deveria depender do ambiente.
+7. **`ics.geo.cnefe --env lab` sobrescreveu `docs/reviews/F1-08-geolocalizacao.md`** (o relatório do DEV, commitado). Restaurei a versão do repo; a saída do LAB está em `C:\ics\run\piloto\provisoria\F1-08-geolocalizacao-lab.md`. O caminho do relatório deveria depender do ambiente.
 
 ## Para as 20 primeiras
 As 20 primeiras linhas de `amostra.csv` estão em ordem de estrato: só **5 têm candidato**, em 5 segmentos do começo do alfabeto. `--limite 20` verificaria 5 sites. Proposta: verificar 20 estabelecimentos **com candidato**, sorteados entre os 40 da amostra (muda o texto da emenda 3: decisão do Maestro/operador).
