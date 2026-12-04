@@ -1,6 +1,6 @@
 # F2-02e — ADR-012 emenda 4 (executor: Pesquisador Codex; dono: Gerente Claude). Fazer DEPOIS da F2-02d.
 **A especificação é a emenda 4** em `docs/DECISIONS.md` (itens 1 a 7). Os critérios congelam depois desta tarefa: não invente regra além dela e das definições abaixo. Com testes, sem commit, sem rede, sem banco real.
-## Definições que a emenda não traz (do Gerente; sujeitas a veto do Maestro)
+## Definições que a emenda não traz (do Gerente; CONFIRMADAS pelo Maestro e registradas na emenda 4)
 - **Identificado como responsável:** CNPJ no rodapé, ou precedido de "CNPJ" / razão social. Menção incidental (meio de pagamento, parceiro, texto corrido) não conta, como já hoje.
 - **cobertura_ampliada:** página inicial + pelo menos 1 página prioritária lida, nenhum link prioritário sem ler e nenhuma página dependente de JavaScript. Caso contrário, `cobertura_limitada`.
 - **nao_avaliavel:** funcionalidade cujo sinal não pode ser avaliado no HTML lido (página dependente de JavaScript, ou item do protocolo sem sinais).
@@ -17,3 +17,4 @@ Quatro fixtures **inventadas** (nomes, CNPJs e endereços fictícios) reproduzin
 - comércio "FS": CNPJ de mesma raiz, outra unidade → `provavel` com `mesma_pj_outra_unidade`;
 - contabilidade "Pratika" de outra cidade no domínio do e-mail: sem CNPJ e sem identidade própria declarada → `nao_verificado`; com outro CNPJ como responsável no rodapé → `conflitante`. Só "outra cidade" nunca dá `conflitante`.
 Mais: CNPJ idêntico incidental não confirma; robots 404/410 libera, 401/403 bloqueia, 429 respeita Retry-After, 5xx e falha de rede não coletam.
+- **conflitante** só com CNPJ de outra raiz identificado como responsável; nome diferente sem CNPJ = `nao_verificado`.
