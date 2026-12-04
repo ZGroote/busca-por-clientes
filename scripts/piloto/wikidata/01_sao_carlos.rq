@@ -1,0 +1,20 @@
+# F1-12. Dados estruturados do Wikidata (CC0), acessados em 2026-12-03.
+# User-Agent: política Wikimedia requer contato: https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
+# Limites WDQS: https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API
+SELECT DISTINCT ?item ?itemLabel ?cnpj ?site ?coord ?inception ?dissolved ?businessType ?businessTypeLabel WHERE {
+  ?municipality wdt:P1585 "3548906".
+  ?item wdt:P131* ?municipality;
+        ?qualifier ?marker.
+  FILTER(?item != ?municipality)
+  VALUES ?qualifier { wdt:P856 wdt:P6204 }
+  OPTIONAL { ?item wdt:P6204 ?cnpj. }
+  OPTIONAL { ?item wdt:P856 ?site. }
+  OPTIONAL { ?item wdt:P625 ?coord. }
+  OPTIONAL { ?item wdt:P571 ?inception. }
+  OPTIONAL { ?item wdt:P576 ?dissolved. }
+  OPTIONAL {
+    ?item wdt:P31/wdt:P279* ?businessType.
+    VALUES ?businessType { wd:Q43229 wd:Q783794 }
+  }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "pt-br,pt,en". }
+}
