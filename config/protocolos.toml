@@ -1,0 +1,916 @@
+# F3-02. Protocolos de docs/research/protocolos, seções 1 a 4.
+# Os prefixos indicam onde procurar cada padrão. Em jsonld, use a chave ou
+# @type=valor. pdf exige link .pdf com o termo no texto ou URL. campo_form,
+# campo_input e pagina_form preservam o contexto de formulário do protocolo.
+# comum:<id> referencia a lista em sinais_comuns. Os sinais são indícios.
+
+[sinais_comuns]
+whatsapp = ["href:wa.me/","href:api.whatsapp.com/send","href:web.whatsapp.com","href:whatsapp://","href:chat.whatsapp.com/"]
+instagram = ["href:instagram.com/"]
+analytics = ["script:googletagmanager.com","script:connect.facebook.net"]
+
+[segmentos.academias]
+canais = ["site", "google_business", "instagram", "whatsapp", "redes_corporativas", "app_proprio"]
+
+[[segmentos.academias.funcionalidades]]
+id = "matricula"
+sinais = [
+    "dominio:tecnofit.com.br",
+    "dominio:tecnofit-site.com.br",
+    "dominio:evow12.com.br",
+    "dominio:w12app.com.br",
+    "dominio:pactosolucoes.com.br",
+    "dominio:app.pactosolucoes.com.br",
+    "dominio:nextfit.com.br",
+    "dominio:venda.nextfit.com.br",
+    "dominio:scaonline.com.br",
+    "dominio:zenplanner.com",
+    "href:/matricula",
+    "href:/matricule-se",
+    "href:/aula-experimental",
+    "href:/experimental",
+]
+hipotese = "Se o site não mostrar plataforma de matrícula ou formulário de aula experimental, vale verificar se interessados conseguem marcar uma visita fora do horário comercial."
+
+[[segmentos.academias.funcionalidades]]
+id = "planos"
+sinais = [
+    "href:/planos",
+    "href:/horarios",
+    "href:/grade",
+    "href:/modalidades",
+]
+hipotese = "Se não houver planos, modalidades e grade divulgados, vale verificar se o interessado precisa perguntar antes de escolher."
+
+[[segmentos.academias.funcionalidades]]
+id = "redes_corporativas"
+sinais = [
+    "dominio:wellhub.com",
+    "dominio:gympass.com",
+    "dominio:totalpass.com",
+]
+hipotese = "Se houver link para rede corporativa, vale verificar se ele direciona para a unidade consultada."
+
+[[segmentos.academias.funcionalidades]]
+id = "site_mobile"
+sinais = [
+    "meta:viewport",
+]
+hipotese = "Se a meta viewport estiver ausente, vale verificar em celular se horários e matrícula continuam legíveis."
+
+[[segmentos.academias.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "comum:instagram",
+    "jsonld:@type=ExerciseGym",
+    "jsonld:@type=HealthClub",
+    "jsonld:@type=SportsActivityLocation",
+]
+hipotese = "Se o contato não estiver visível, vale verificar se a página permite marcar visita e identificar a unidade."
+
+[segmentos.barbearias]
+canais = ["agendamento", "instagram", "whatsapp", "google_business", "site", "marketplace"]
+
+[[segmentos.barbearias.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:appbarber.com.br",
+    "dominio:sites.appbarber.com.br",
+    "dominio:booksy.com",
+    "dominio:trinks.com",
+    "dominio:fresha.com",
+    "dominio:avec.app",
+    "dominio:barberapp.com.br",
+    "dominio:cashbarber.com.br",
+    "dominio:calendly.com",
+    "href:/agend",
+    "href:/horarios",
+    "href:/reservar",
+    "href:/marcar",
+]
+hipotese = "Se não houver agenda online localizada, vale verificar se a marcação depende de atendimento manual."
+
+[[segmentos.barbearias.funcionalidades]]
+id = "clube"
+sinais = [
+    "href:/clube",
+    "href:/planos",
+    "href:/assinatura",
+    "href:/servicos",
+]
+hipotese = "Se serviços e planos não estiverem divulgados, vale verificar se um cliente recorrente precisa pedir essas informações por mensagem."
+
+[[segmentos.barbearias.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "comum:instagram",
+]
+hipotese = "Se não houver link clicável de WhatsApp, vale verificar se existe outra forma direta de contato no site."
+
+[[segmentos.barbearias.funcionalidades]]
+id = "site_mobile"
+sinais = [
+    "meta:viewport",
+    "jsonld:@type=HairSalon",
+    "jsonld:@type=LocalBusiness",
+]
+hipotese = "Se a meta viewport estiver ausente, vale verificar se é possível consultar serviços e agendar em celular."
+
+[segmentos.clinicas]
+canais = ["google_business", "site", "whatsapp", "agendamento", "instagram"]
+
+[[segmentos.clinicas.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:doctoralia.com.br",
+    "dominio:widget.doctoralia.com.br",
+    "dominio:boaconsulta.com",
+    "dominio:agendamento.iclinic.com.br",
+    "dominio:feegowclinic.com.br",
+    "dominio:app.feegow.com",
+    "dominio:amplimed.com.br",
+    "dominio:shosp.com.br",
+    "dominio:clinicorp.com",
+    "dominio:imedicina.com.br",
+    "href:/agend",
+    "href:/marcar-consulta",
+    "href:/consultas",
+    "href:/pre-agendamento",
+]
+hipotese = "Se não houver plataforma ou formulário de agendamento, vale verificar se a marcação pode ser iniciada fora do horário da recepção."
+
+[[segmentos.clinicas.funcionalidades]]
+id = "convenios"
+sinais = [
+    "href:/convenios",
+    "href:/planos",
+    "href:/especialidades",
+    "href:/corpo-clinico",
+    "href:/equipe",
+]
+hipotese = "Se convênios e especialidades não estiverem listados, vale verificar se o paciente precisa ligar para confirmar a cobertura."
+
+[[segmentos.clinicas.funcionalidades]]
+id = "resultados"
+sinais = [
+    "href:/resultados",
+    "href:/exames",
+    "href:/portal-paciente",
+    "href:laudos",
+    "dominio:shift.com.br",
+    "dominio:pixeon.com",
+]
+hipotese = "Para clínicas com CNAE 8630502, se não houver link para resultados, vale verificar se a retirada de laudos exige retorno presencial."
+
+[[segmentos.clinicas.funcionalidades]]
+id = "privacidade"
+sinais = [
+    "href:/privacidade",
+    "href:/politica-de-privacidade",
+    "href:/lgpd",
+]
+hipotese = "Se o site não mostrar link de privacidade, vale verificar se informa como trata dados nos fluxos digitais."
+
+[[segmentos.clinicas.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "href:tel:",
+    "jsonld:@type=MedicalClinic",
+    "jsonld:@type=MedicalOrganization",
+    "jsonld:@type=Physician",
+    "meta:viewport",
+]
+hipotese = "Se os contatos não forem clicáveis, vale verificar se é possível iniciar agendamento assistido pelo celular."
+
+[segmentos.consultorios]
+canais = ["google_business", "whatsapp", "agendamento", "site", "instagram"]
+
+[[segmentos.consultorios.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:doctoralia.com.br",
+    "dominio:widget.doctoralia.com.br",
+    "dominio:boaconsulta.com",
+    "dominio:agendamento.iclinic.com.br",
+    "dominio:feegowclinic.com.br",
+    "dominio:clinicorp.com",
+    "dominio:simplesdental.com",
+    "dominio:calendly.com",
+    "dominio:cal.com",
+    "dominio:zenklub.com.br",
+    "dominio:psicologiaviva.com.br",
+    "href:/agend",
+    "href:/consulta",
+    "href:/contato",
+    "href:/marcar",
+    "comum:whatsapp",
+    "href:tel:",
+]
+hipotese = "Se não houver marcação online nem WhatsApp clicável, vale verificar se o agendamento depende de ligação."
+
+[[segmentos.consultorios.funcionalidades]]
+id = "site_mobile"
+sinais = [
+    "meta:viewport",
+    "href:/privacidade",
+    "href:/politica-de-privacidade",
+    "href:/lgpd",
+    "jsonld:@type=Physician",
+    "jsonld:@type=Dentist",
+    "jsonld:@type=MedicalBusiness",
+    "jsonld:@type=LocalBusiness",
+]
+hipotese = "Se a meta viewport estiver ausente, vale verificar se endereço e agendamento continuam legíveis em celular."
+
+[segmentos.farmacias]
+canais = ["google_business", "whatsapp", "site", "instagram", "delivery"]
+
+[[segmentos.farmacias.funcionalidades]]
+id = "loja"
+sinais = [
+    "dominio:vteximg.com.br",
+    "dominio:vtexcommercestable.com.br",
+    "dominio:linx.com.br",
+    "dominio:farmaciasapp.com.br",
+    "dominio:tray.com.br",
+    "script_ou_meta:infracommerce",
+    "script_ou_meta:drogariapp",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:shopify",
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:magento",
+    "sufixo_host:.com.br",
+]
+hipotese = "Se não houver loja nem contato para pedidos, vale verificar se é possível iniciar um pedido remoto pelo site."
+
+[[segmentos.farmacias.funcionalidades]]
+id = "receita"
+sinais = [
+    "href:receita",
+    "href:manipulacao",
+    "href:orcamento",
+    "comum:whatsapp",
+]
+hipotese = "Para farmácias de manipulação, se não houver fluxo localizado, vale verificar se o cliente pode solicitar orçamento e enviar receita pelo canal informado."
+
+[[segmentos.farmacias.funcionalidades]]
+id = "delivery"
+sinais = [
+    "href:ifood.com.br/",
+    "href:rappi.com.br/",
+    "href:aiqfome.com/",
+]
+hipotese = "Se o site só apontar para apps de entrega, vale verificar se há também um canal direto para iniciar pedidos."
+
+[[segmentos.farmacias.funcionalidades]]
+id = "horarios"
+sinais = [
+    "jsonld:@type=Pharmacy",
+    "jsonld:openingHoursSpecification",
+    "jsonld:telephone",
+    "jsonld:address",
+]
+hipotese = "Se o JSON-LD não informar horários, vale verificar se eles aparecem de forma clara na página para quem busca uma farmácia aberta."
+
+[segmentos.imobiliarias]
+canais = ["site", "marketplace", "whatsapp", "google_business", "instagram", "youtube"]
+
+[[segmentos.imobiliarias.funcionalidades]]
+id = "busca"
+sinais = [
+    "href:/imoveis/",
+    "href:/imovel/",
+    "href:/venda/",
+    "href:/locacao/",
+    "campo_form:finalidade",
+    "campo_form:alugar",
+    "campo_form:comprar",
+    "campo_form:bairro",
+    "campo_form:quartos",
+    "campo_form:dormitorios",
+    "campo_form:tipo_imovel",
+]
+hipotese = "Se não houver busca filtrada localizada, vale verificar se o catálogo permite selecionar imóveis por bairro, tipo e finalidade."
+
+[[segmentos.imobiliarias.funcionalidades]]
+id = "tour"
+sinais = [
+    "dominio:my.matterport.com",
+    "dominio:kuula.co",
+    "dominio:banibconecta.com",
+    "dominio:tourmkr.com",
+    "href:360",
+    "href:tour-virtual",
+]
+hipotese = "Se não houver tour localizado, vale verificar se os anúncios oferecem alguma visualização interativa antes da visita."
+
+[[segmentos.imobiliarias.funcionalidades]]
+id = "portal"
+sinais = [
+    "href:superlogica.net",
+    "href:area-do-cliente",
+    "href:portal-do-cliente",
+    "href:segunda-via",
+    "href:locatario",
+]
+hipotese = "Para imobiliárias que operam locação, se não houver portal localizado, vale verificar se locatários conseguem emitir segunda via online."
+
+[[segmentos.imobiliarias.funcionalidades]]
+id = "crm"
+sinais = [
+    "dominio:kenlo.com.br",
+    "dominio:ingaia.com.br",
+    "dominio:cdn.ingaia.com.br",
+    "dominio:jetimob.com",
+    "dominio:s01.jetimgs.com",
+    "dominio:vistasoft.com.br",
+    "dominio:cdn.vistahost.com.br",
+    "dominio:imoview.com.br",
+    "dominio:universalsoftware.com.br",
+    "dominio:arboimoveis.com.br",
+    "dominio:tecimob.com.br",
+    "integracao:imovirtual",
+    "jsonld:@type=RealEstateAgent",
+    "jsonld:@type=RealEstateListing",
+]
+hipotese = "Se houver integração com CRM, vale verificar se as páginas de imóveis mantêm a oferta e a identificação atualizadas."
+
+[[segmentos.imobiliarias.funcionalidades]]
+id = "visita"
+sinais = [
+    "comum:whatsapp",
+    "href:?text=",
+]
+hipotese = "Se o anúncio abrir o WhatsApp sem identificar o imóvel na mensagem, vale verificar se o interessado precisa copiar o código para marcar visita."
+
+[segmentos.lanchonetes]
+canais = ["google_business", "whatsapp", "instagram", "delivery", "site"]
+
+[[segmentos.lanchonetes.funcionalidades]]
+id = "pedido"
+sinais = [
+    "dominio:pedido.anota.ai",
+    "dominio:anota.ai",
+    "dominio:cardapioweb.com",
+    "dominio:goomer.app",
+    "dominio:deliverydireto.com.br",
+    "dominio:menudino.com",
+    "dominio:neemo.com.br",
+    "dominio:ola.click",
+    "dominio:instadelivery.com.br",
+    "dominio:saipos.com",
+    "href:ifood.com.br/delivery/",
+    "href:aiqfome.com/",
+    "href:rappi.com.br/",
+    "comum:whatsapp",
+]
+hipotese = "Se só houver links de marketplace, vale verificar se o site ou a bio também oferece pedido direto por cardápio ou WhatsApp."
+
+[[segmentos.lanchonetes.funcionalidades]]
+id = "cardapio"
+sinais = [
+    "pdf:cardapio",
+    "pdf:menu",
+    "jsonld:hasMenu",
+]
+hipotese = "Se o cardápio estiver apenas em PDF, vale verificar se é legível em celular e se os itens e preços estão atualizados."
+
+[[segmentos.lanchonetes.funcionalidades]]
+id = "busca_local"
+sinais = [
+    "jsonld:@type=Restaurant",
+    "jsonld:@type=FastFoodRestaurant",
+    "jsonld:@type=FoodEstablishment",
+    "jsonld:openingHoursSpecification",
+]
+hipotese = "Se os dados estruturados do estabelecimento não forem localizados, vale verificar se horários e identidade estão explícitos no site."
+
+[[segmentos.lanchonetes.funcionalidades]]
+id = "contato_social"
+sinais = [
+    "comum:instagram",
+]
+hipotese = "Se o Instagram estiver vinculado, vale verificar se a bio oferece acesso ao cardápio ou ao pedido."
+
+[segmentos.lojas_vestuario]
+canais = ["instagram", "site", "whatsapp", "google_business", "marketplace"]
+
+[[segmentos.lojas_vestuario.funcionalidades]]
+id = "loja"
+sinais = [
+    "dominio:cdn.shopify.com",
+    "dominio:d26lpennugtm8s.cloudfront.net",
+    "dominio:tiendanube.com",
+    "dominio:nuvemshop.com.br",
+    "dominio:vteximg.com.br",
+    "dominio:vtexassets.com",
+    "dominio:images.tcdn.com.br",
+    "dominio:cdn.awsli.com.br",
+    "dominio:wake.tech",
+    "dominio:fbitsstatic.net",
+    "script_ou_meta:Shopify.theme",
+    "script_ou_meta:wp-content/plugins/woocommerce",
+    "href:/cart",
+    "href:/carrinho",
+    "href:/checkout",
+    "href:/sacola",
+    "href:/minha-conta",
+    "jsonld:@type=Product",
+    "jsonld:@type=Offer",
+]
+hipotese = "Se a loja tiver presença digital sem catálogo ou checkout localizado, vale verificar se o cliente consegue consultar tamanhos e comprar online."
+
+[[segmentos.lojas_vestuario.funcionalidades]]
+id = "medidas"
+sinais = [
+    "script:sizebay.com",
+    "script:provadorvirtual",
+    "script:audaces",
+    "script:virtusize.com",
+    "script:fitanalytics",
+]
+hipotese = "Se não houver provador localizado, vale verificar se as páginas de produto oferecem tabela de medidas."
+
+[[segmentos.lojas_vestuario.funcionalidades]]
+id = "trocas"
+sinais = [
+    "href:troca",
+    "href:devolucao",
+    "href:devolucoes",
+    "href:frete",
+    "href:entrega",
+]
+hipotese = "Se não houver link para trocas, vale verificar se a política está disponível antes do checkout."
+
+[[segmentos.lojas_vestuario.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:instagram",
+    "comum:whatsapp",
+]
+hipotese = "Se os links de Instagram ou WhatsApp não estiverem no site, vale verificar se os canais divulgados remetem à loja."
+
+[segmentos.materiais_construcao]
+canais = ["whatsapp", "google_business", "site", "instagram", "facebook", "marketplace"]
+
+[[segmentos.materiais_construcao.funcionalidades]]
+id = "catalogo"
+sinais = [
+    "dominio:vteximg.com.br",
+    "dominio:vtexassets.com",
+    "dominio:cdn.shopify.com",
+    "dominio:tiendanube.com",
+    "dominio:images.tcdn.com.br",
+    "dominio:cdn.awsli.com.br",
+    "script_ou_meta:wp-content/plugins/woocommerce",
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:magento",
+    "script_ou_meta:Mage.",
+    "jsonld:@type=HardwareStore",
+    "jsonld:@type=HomeGoodsStore",
+    "jsonld:@type=FurnitureStore",
+    "jsonld:@type=Product",
+]
+hipotese = "Se o site tiver só páginas institucionais ou encarte em PDF, vale verificar se os produtos podem ser consultados individualmente."
+
+[[segmentos.materiais_construcao.funcionalidades]]
+id = "encarte"
+sinais = [
+    "pdf:catalogo",
+    "pdf:encarte",
+    "pdf:ofertas",
+    "pdf:tabloide",
+    "pdf:tabela",
+]
+hipotese = "Se a oferta estiver apenas em PDF, vale verificar se também há um catálogo navegável."
+
+[[segmentos.materiais_construcao.funcionalidades]]
+id = "cotacao"
+sinais = [
+    "href:orcamento",
+    "href:cotacao",
+    "href:solicitar-orcamento",
+    "href:lista-de-materiais",
+    "plugin:yith-woocommerce-request-a-quote",
+]
+hipotese = "Se o orçamento for iniciado apenas por mensagem livre, vale verificar se existe formulário ou carrinho para enviar uma lista de materiais."
+
+[[segmentos.materiais_construcao.funcionalidades]]
+id = "frete"
+sinais = [
+    "campo_input:cep",
+    "campo_input:zipcode",
+    "campo_input:frete",
+    "campo_input:calcular-frete",
+]
+hipotese = "Se não houver campo de CEP no produto, vale verificar se o cliente consegue consultar o frete antes de pedir orçamento."
+
+[[segmentos.materiais_construcao.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "comum:instagram",
+    "href:facebook.com/",
+]
+hipotese = "Se não houver contato clicável, vale verificar como o cliente envia uma lista de materiais para orçamento."
+
+[segmentos.mercearias_acougues]
+canais = ["google_business", "whatsapp", "site", "instagram", "facebook", "delivery", "marketplace"]
+
+[[segmentos.mercearias_acougues.funcionalidades]]
+id = "pedido"
+sinais = [
+    "dominio:instabuy.com.br",
+    "dominio:vipcommerce.com.br",
+    "dominio:vteximg.com.br",
+    "dominio:vtexcommercestable.com.br",
+    "dominio:mercafacil.com",
+    "dominio:sitemercado.com.br",
+    "dominio:supermercadonow.com",
+    "dominio:osperi.com",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:shopify",
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:tray.com.br",
+    "script_ou_meta:magento",
+    "href:ifood.com.br/delivery/",
+    "href:rappi.com.br/",
+    "comum:whatsapp",
+]
+hipotese = "Se não houver link de WhatsApp para lista ou atendimento, vale verificar se a mercearia aceita pedidos recorrentes de clientes do bairro."
+
+[[segmentos.mercearias_acougues.funcionalidades]]
+id = "encarte"
+sinais = [
+    "href:encarte",
+    "href:tabloide",
+    "href:ofertas",
+    "href:jornal",
+    "href:folheto",
+    "iframe:issuu.com",
+    "iframe:flipsnack.com",
+    "iframe:calameo.com",
+    "iframe:anyflip.com",
+]
+hipotese = "Se o encarte não for localizado, vale verificar se as ofertas semanais estão acessíveis online."
+
+[[segmentos.mercearias_acougues.funcionalidades]]
+id = "clube"
+sinais = [
+    "href:play.google.com/store/apps",
+    "href:apps.apple.com",
+    "href:clube",
+    "href:fidelidade",
+]
+hipotese = "Se não houver link para clube ou app, vale verificar se clientes conseguem consultar as condições de descontos sem ir à loja."
+
+[[segmentos.mercearias_acougues.funcionalidades]]
+id = "busca_local"
+sinais = [
+    "jsonld:@type=GroceryStore",
+    "jsonld:@type=Supermarket",
+    "jsonld:@type=Store",
+]
+hipotese = "Se os dados estruturados não forem localizados, vale verificar se horário e localização estão disponíveis de forma clara no site."
+
+[segmentos.oficinas_mecanicas]
+canais = ["google_business", "whatsapp", "site", "instagram", "facebook", "agendamento", "marketplace"]
+
+[[segmentos.oficinas_mecanicas.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:calendly.com",
+    "dominio:setmore.com",
+    "dominio:cal.com",
+    "integracao:agendor",
+    "integracao:simplybook",
+    "integracao:google.com/calendar/appointments",
+    "href:/agendamento",
+    "href:/agendar",
+    "href:/marcar-revisao",
+]
+hipotese = "Se o site publicar WhatsApp mas não mostrar agenda, vale verificar se a revisão pode ser marcada sem troca manual de mensagens."
+
+[[segmentos.oficinas_mecanicas.funcionalidades]]
+id = "orcamento"
+sinais = [
+    "href:/orcamento",
+    "campo_form:orcamento",
+    "campo_form:placa",
+    "campo_form:veiculo",
+    "campo_form:modelo",
+    "campo_form:ano",
+    "campo_form:servico",
+    "campo_form:quilometragem",
+]
+hipotese = "Se não houver solicitação estruturada, vale verificar se o site permite informar veículo e serviço ao iniciar o orçamento."
+
+[[segmentos.oficinas_mecanicas.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "script:widget.whats",
+    "script:getbutton.io",
+    "script:elfsight.com",
+]
+hipotese = "Se não houver link direto ou widget identificável de WhatsApp, vale verificar se o site oferece um caminho de contato local."
+
+[[segmentos.oficinas_mecanicas.funcionalidades]]
+id = "localizacao"
+sinais = [
+    "jsonld:@type=AutoRepair",
+    "jsonld:@type=AutomotiveBusiness",
+    "iframe:google.com/maps/embed",
+    "href:maps.google.com",
+    "href:goo.gl/maps",
+]
+hipotese = "Se não houver mapa visível, vale verificar se o endereço permite identificar a oficina antes da visita."
+
+[[segmentos.oficinas_mecanicas.funcionalidades]]
+id = "pecas"
+sinais = [
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:shopify",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:tray",
+    "script_ou_meta:vtex",
+    "href:/carrinho",
+    "href:/checkout",
+]
+hipotese = "Para auto centers com venda de peças ou pneus, vale verificar se o catálogo permite concluir uma compra online."
+
+[segmentos.padarias]
+canais = ["google_business", "whatsapp", "instagram", "delivery", "site"]
+
+[[segmentos.padarias.funcionalidades]]
+id = "encomenda"
+sinais = [
+    "dominio:pedido.anota.ai",
+    "dominio:anota.ai",
+    "dominio:cardapioweb.com",
+    "dominio:goomer.app",
+    "dominio:deliverydireto.com.br",
+    "dominio:menudino.com",
+    "dominio:neemo.com.br",
+    "dominio:ola.click",
+    "pagina_form:encomenda",
+    "pagina_form:orcamento",
+    "pagina_form:cardapio",
+    "pagina_form:coffee",
+]
+hipotese = "Se não houver catálogo nem formulário de encomenda, vale verificar se pedidos de bolos e festas dependem de atendimento manual."
+
+[[segmentos.padarias.funcionalidades]]
+id = "pedido"
+sinais = [
+    "href:ifood.com.br/",
+    "href:aiqfome.com/",
+    "href:rappi.com.br/",
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:lojaintegrada",
+    "script_ou_meta:shopify",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:tray.com.br",
+    "comum:whatsapp",
+]
+hipotese = "Se só forem localizados links de marketplace, vale verificar se a padaria também oferece pedido direto."
+
+[[segmentos.padarias.funcionalidades]]
+id = "horarios"
+sinais = [
+    "jsonld:@type=Bakery",
+    "jsonld:openingHoursSpecification",
+    "jsonld:hasMenu",
+    "jsonld:telephone",
+    "comum:instagram",
+]
+hipotese = "Se horários não estiverem nos dados estruturados, vale verificar se o horário de abertura aparece claramente no site."
+
+[segmentos.pet_shops]
+canais = ["whatsapp", "google_business", "instagram", "site", "agendamento", "delivery", "marketplace"]
+
+[[segmentos.pet_shops.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:simplespet.com.br",
+    "dominio:nuvemvet.com",
+    "dominio:vetsoft.com.br",
+    "dominio:appettosa.com.br",
+    "dominio:nave.vet",
+    "dominio:petcontrol.com.br",
+    "dominio:simplesvet.com",
+    "dominio:calendly.com",
+    "href:/agend",
+    "href:/banho-e-tosa",
+    "href:/consulta",
+    "href:/veterinario",
+]
+hipotese = "Se banho e tosa ou consultas não tiverem agenda online localizada, vale verificar se a marcação depende do horário de atendimento."
+
+[[segmentos.pet_shops.funcionalidades]]
+id = "loja"
+sinais = [
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:tiendanube",
+    "script_ou_meta:shopify",
+    "script_ou_meta:vtex",
+    "script_ou_meta:tray.com.br",
+    "script_ou_meta:lojaintegrada.com.br",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:wp-content/plugins/woocommerce",
+    "href:/loja",
+    "href:/produtos",
+    "href:/catalogo",
+    "href:/carrinho",
+    "href:/cart",
+    "href:ifood.com.br",
+    "href:rappi.com.br",
+    "href:mercadolivre.com.br",
+    "comum:whatsapp",
+]
+hipotese = "Se não houver catálogo nem canal de pedidos localizado, vale verificar se é possível pedir ração para entrega ou retirada."
+
+[[segmentos.pet_shops.funcionalidades]]
+id = "urgencia"
+sinais = [
+    "href:tel:",
+    "meta:viewport",
+    "jsonld:@type=PetStore",
+    "jsonld:@type=VeterinaryCare",
+    "jsonld:@type=LocalBusiness",
+]
+hipotese = "Se faltar telefone clicável ou a página for difícil de usar em celular, vale verificar se o contato de plantão está rapidamente acessível."
+
+[segmentos.restaurantes]
+canais = ["google_business", "whatsapp", "instagram", "delivery", "site"]
+
+[[segmentos.restaurantes.funcionalidades]]
+id = "pedido"
+sinais = [
+    "dominio:pedido.anota.ai",
+    "dominio:anota.ai",
+    "dominio:cardapioweb.com",
+    "dominio:goomer.app",
+    "dominio:deliverydireto.com.br",
+    "dominio:menudino.com",
+    "dominio:neemo.com.br",
+    "dominio:ola.click",
+    "dominio:instadelivery.com.br",
+    "dominio:saipos.com",
+    "href:ifood.com.br/delivery/",
+    "href:aiqfome.com/",
+    "href:rappi.com.br/",
+    "comum:whatsapp",
+]
+hipotese = "Se só houver links de marketplace, vale verificar se o site ou a bio também oferece pedido direto por cardápio ou WhatsApp."
+
+[[segmentos.restaurantes.funcionalidades]]
+id = "cardapio"
+sinais = [
+    "pdf:cardapio",
+    "pdf:menu",
+    "jsonld:hasMenu",
+]
+hipotese = "Se o cardápio estiver apenas em PDF, vale verificar se é legível em celular e se os itens e preços estão atualizados."
+
+[[segmentos.restaurantes.funcionalidades]]
+id = "reserva"
+sinais = [
+    "dominio:getinapp.com.br",
+    "dominio:tagme.com.br",
+    "dominio:thefork.com.br",
+    "dominio:opentable.com",
+    "jsonld:acceptsReservations",
+]
+hipotese = "Se não houver reserva online localizada, vale verificar se clientes podem iniciar uma reserva pelo site."
+
+[[segmentos.restaurantes.funcionalidades]]
+id = "busca_local"
+sinais = [
+    "jsonld:@type=Restaurant",
+    "jsonld:@type=FastFoodRestaurant",
+    "jsonld:@type=FoodEstablishment",
+    "jsonld:openingHoursSpecification",
+]
+hipotese = "Se os dados estruturados do estabelecimento não forem localizados, vale verificar se horários e identidade estão explícitos no site."
+
+[[segmentos.restaurantes.funcionalidades]]
+id = "contato_social"
+sinais = [
+    "comum:instagram",
+]
+hipotese = "Se o Instagram estiver vinculado, vale verificar se a bio oferece acesso ao cardápio ou ao pedido."
+
+[segmentos.saloes_beleza]
+canais = ["instagram", "whatsapp", "google_business", "agendamento", "site", "marketplace"]
+
+[[segmentos.saloes_beleza.funcionalidades]]
+id = "agenda"
+sinais = [
+    "dominio:trinks.com",
+    "dominio:avec.app",
+    "dominio:booksy.com",
+    "dominio:fresha.com",
+    "dominio:bellesoftware.com.br",
+    "dominio:agendar.io",
+    "dominio:calendly.com",
+    "dominio:setmore.com",
+    "dominio:app.gendo.com.br",
+    "href:/agend",
+    "href:/reservar",
+    "href:/horarios",
+    "href:/marcar",
+]
+hipotese = "Se não houver plataforma ou formulário de agendamento, vale verificar se clientes conseguem marcar fora do horário comercial."
+
+[[segmentos.saloes_beleza.funcionalidades]]
+id = "servicos"
+sinais = [
+    "href:/servicos",
+    "href:/procedimentos",
+    "href:/precos",
+    "href:/tabela",
+    "jsonld:@type=Service",
+    "jsonld:@type=OfferCatalog",
+]
+hipotese = "Se a lista de serviços não estiver disponível, vale verificar se o cliente precisa perguntar quais procedimentos são oferecidos."
+
+[[segmentos.saloes_beleza.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "comum:instagram",
+]
+hipotese = "Se não houver links para WhatsApp ou Instagram, vale verificar se o site oferece acesso rápido ao contato e ao portfólio."
+
+[[segmentos.saloes_beleza.funcionalidades]]
+id = "site_mobile"
+sinais = [
+    "meta:viewport",
+    "jsonld:@type=BeautySalon",
+    "jsonld:@type=HairSalon",
+    "jsonld:@type=LocalBusiness",
+]
+hipotese = "Se a meta viewport estiver ausente, vale verificar em celular se serviços e horários estão legíveis."
+
+[segmentos.supermercados]
+canais = ["google_business", "whatsapp", "site", "instagram", "facebook", "delivery", "marketplace"]
+
+[[segmentos.supermercados.funcionalidades]]
+id = "pedido"
+sinais = [
+    "dominio:instabuy.com.br",
+    "dominio:vipcommerce.com.br",
+    "dominio:vteximg.com.br",
+    "dominio:vtexcommercestable.com.br",
+    "dominio:mercafacil.com",
+    "dominio:sitemercado.com.br",
+    "dominio:supermercadonow.com",
+    "dominio:osperi.com",
+    "script_ou_meta:woocommerce",
+    "script_ou_meta:shopify",
+    "script_ou_meta:nuvemshop",
+    "script_ou_meta:tray.com.br",
+    "script_ou_meta:magento",
+    "href:ifood.com.br/delivery/",
+    "href:rappi.com.br/",
+    "comum:whatsapp",
+]
+hipotese = "Se site, WhatsApp e marketplace não apresentarem fluxo de compra, vale verificar se a loja recebe pedidos de reposição à distância."
+
+[[segmentos.supermercados.funcionalidades]]
+id = "encarte"
+sinais = [
+    "href:encarte",
+    "href:tabloide",
+    "href:ofertas",
+    "href:jornal",
+    "href:folheto",
+    "iframe:issuu.com",
+    "iframe:flipsnack.com",
+    "iframe:calameo.com",
+    "iframe:anyflip.com",
+]
+hipotese = "Se o encarte não for localizado, vale verificar se as ofertas semanais estão acessíveis online."
+
+[[segmentos.supermercados.funcionalidades]]
+id = "clube"
+sinais = [
+    "href:play.google.com/store/apps",
+    "href:apps.apple.com",
+    "href:clube",
+    "href:fidelidade",
+]
+hipotese = "Se não houver link para clube ou app, vale verificar se clientes conseguem consultar as condições de descontos sem ir à loja."
+
+[[segmentos.supermercados.funcionalidades]]
+id = "busca_local"
+sinais = [
+    "jsonld:@type=GroceryStore",
+    "jsonld:@type=Supermarket",
+    "jsonld:@type=Store",
+]
+hipotese = "Se os dados estruturados não forem localizados, vale verificar se horário e localização estão disponíveis de forma clara no site."
