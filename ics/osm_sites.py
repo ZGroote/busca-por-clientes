@@ -556,7 +556,7 @@ def download_pbf(fetcher: Fetcher, url: str, path: Path, *, manual_exception_id=
 def main(argv=None, *, fetcher=None, storage=None, conn=None, polygon_wkts=None,
          polygon_sha256=None, manual_exception_id=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env", choices=("dev",), default="dev")
+    parser.add_argument("--env", choices=("dev", "lab"), default="dev")
     parser.add_argument("--stage-only", action="store_true",
                         help="guarda o recorte no StorageManager sem carregar POIs no PostgreSQL")
     parser.add_argument("--url", default=SOURCE_URL)

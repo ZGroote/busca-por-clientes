@@ -78,7 +78,8 @@ def test_exact_address_match_and_site_normalization():
     assert normalize_site_url("EXAMPLE.org/?utm_source=osm") == "https://example.org/"
 
 
-def test_stage_only_stores_clip_without_opening_postgres(monkeypatch):
+@pytest.mark.parametrize("env", ("dev", "lab"))
+def test_stage_only_stores_clip_without_opening_postgres(monkeypatch, env):
     import hashlib
 
     record = {"osm_type": "n", "osm_id": 1, "osm_version": 1,
@@ -102,7 +103,7 @@ def test_stage_only_stores_clip_without_opening_postgres(monkeypatch):
     monkeypatch.setattr(module, "download_pbf", download)
     monkeypatch.setattr(module, "_read_osm_records", lambda *_args: [record])
     monkeypatch.setattr(module, "app_connection", lambda *_args: pytest.fail("PostgreSQL não deve ser aberto"))
-    report = module.main(["--stage-only"], fetcher=object(), storage=storage,
+    report = module.main(["--env", env, "--stage-only"], fetcher=object(), storage=storage,
                          polygon_wkts=["POLYGON ((-48 -23, -47.5 -23, -47.5 -21, -48 -21, -48 -23))"])
     assert report["staged_only"] and report["features"] == 1
     assert len(storage.objects) == 2 and all(obj[2] for obj in storage.objects)
