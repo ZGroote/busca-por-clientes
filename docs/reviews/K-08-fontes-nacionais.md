@@ -12,3 +12,7 @@ Gerente Claude, 2026-12-04. Entrega: `docs/research/empreendimentos-fontes-nacio
 
 ## Aceito
 MCMV-Subsidiado (campos, limites da situação), exclusão do FGTS analítico por conter dados pessoais, ONR parado no cadastro, portais só pelos termos. Sem dado pessoal no texto; acentos ok.
+
+## v2: devolvida (dois erros)
+1. **198,14 GB não é o arquivo do CNO.** É a tabela de um espelho de terceiro (Base dos Dados); a causa do tamanho não foi verificada. A conclusão "inadequado para o piloto" não decorre disso. A fonte oficial é um ZIP/CSV publicado pela Receita: conferir em [Dados Públicos CNO](https://receita.economia.gov.br/orientacao/tributaria/cadastros/cadastros-nacional-de-obras-cno/dados-publicos-cno), no [conjunto em dados.gov.br](https://dados.gov.br/dataset/cadastro-nacional-de-obras-cno) e no [repositório da RFB](https://www.gov.br/receitafederal/dados) (achados em busca de 2026-12-04, **não abertos** por mim). Registrar URL direta e tamanho do arquivo oficial, ou "não localizado"; retirar a conclusão baseada no espelho.
+2. **Citação errada:** o layout oficial (3 páginas, aberto) tem `CNO.CSV`, `CNO_CNAES.CSV` e `CNO_VINCULOS.CSV`. **Não há `CNO_AREAS.CSV` nem destinação** nele. Citar a fonte real desse arquivo ou retirar a afirmação.
