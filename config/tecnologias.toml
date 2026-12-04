@@ -1,0 +1,188 @@
+# Assinaturas contextuais sobre HTML e cabeçalhos já coletados pelo F2-02.
+# Domínios são comparados pelo host (igualdade/subdomínio); nomes ficam em fracas.
+
+[tecnologias.wordpress]
+nome = "WordPress"
+categoria = "cms"
+recursos = ["wp-content/", "wp-includes/", "wp-emoji-release"]
+meta_generator = ["wordpress"]
+cabecalhos = ["x-powered-by\\s*:\\s*wordpress"]
+fracas = ["wordpress"]
+
+[tecnologias.wix]
+nome = "Wix"
+categoria = "cms"
+dominios = ["wixstatic.com", "wixsite.com"]
+recursos = ["wix\\.com/_api/"]
+meta_generator = ["wix"]
+cabecalhos = ["x-wix-request-id\\s*:"]
+fracas = ["wix"]
+
+[tecnologias.squarespace]
+nome = "Squarespace"
+categoria = "cms"
+dominios = ["squarespace.com", "squarespace-cdn.com"]
+recursos = ["/universal/scripts"]
+meta_generator = ["squarespace"]
+cabecalhos = ["x-servedby\\s*:\\s*squarespace"]
+fracas = ["squarespace"]
+
+[tecnologias.shopify]
+nome = "Shopify"
+categoria = "cms"
+dominios = ["cdn.shopify.com"]
+scripts = ["shopify-section", "shopify\\.theme"]
+meta_generator = ["shopify"]
+cabecalhos = ["x-shopify-stage\\s*:", "x-shopid\\s*:"]
+fracas = ["shopify"]
+
+[tecnologias.nuvemshop]
+nome = "Nuvemshop"
+categoria = "cms"
+dominios = ["nuvemshop.com", "tiendanube.com"]
+recursos = ["cdn\\.nuvemshop\\.com"]
+meta_generator = ["nuvemshop", "tiendanube"]
+cabecalhos = ["x-nuvemshop\\s*:"]
+fracas = ["nuvemshop", "tiendanube"]
+
+[tecnologias.tray]
+nome = "Tray"
+categoria = "cms"
+dominios = ["traycheckout.com.br", "tray.com.br", "traycommerce.com.br"]
+recursos = ["/loja"]
+meta_generator = ["tray"]
+cabecalhos = ["x-tray\\s*:"]
+fracas = ["tray"]
+
+[tecnologias.loja_integrada]
+nome = "Loja Integrada"
+categoria = "cms"
+dominios = ["lojaintegrada.com.br", "awsli.com.br"]
+recursos = ["li-commerce", "cdn\\.awsli\\.com\\.br"]
+meta_generator = ["loja integrada"]
+cabecalhos = ["x-loja-integrada\\s*:"]
+fracas = ["loja integrada"]
+
+[tecnologias.vtex]
+nome = "VTEX"
+categoria = "cms"
+dominios = ["vtexassets.com", "vteximg.com.br"]
+recursos = ["vtex\\.com\\.br/checkout"]
+scripts = ["vtex\\.com"]
+meta_generator = ["vtex"]
+cabecalhos = ["x-vtex\\s*:"]
+fracas = ["vtex"]
+
+[tecnologias.ifood]
+nome = "iFood"
+categoria = "cardapio_delivery"
+dominios = ["ifood.com.br"]
+dominios_ancora = ["ifood.com.br"]
+fracas = ["ifood"]
+
+[tecnologias.anota_ai]
+nome = "Anota AI"
+categoria = "cardapio_delivery"
+dominios = ["anota.ai", "anotaai.com.br"]
+dominios_ancora = ["anota.ai", "anotaai.com.br"]
+fracas = ["anota ai"]
+
+[tecnologias.goomer]
+nome = "Goomer"
+categoria = "cardapio_delivery"
+dominios = ["goomer.app", "goomer.com.br", "goomer.shop"]
+dominios_ancora = ["goomer.app", "goomer.com.br", "goomer.shop"]
+fracas = ["goomer"]
+
+[tecnologias.booksy]
+nome = "Booksy"
+categoria = "agendamento"
+dominios = ["booksy.com"]
+dominios_ancora = ["booksy.com"]
+fracas = ["booksy"]
+
+[tecnologias.trinks]
+nome = "Trinks"
+categoria = "agendamento"
+dominios = ["trinks.com", "trinks.com.br"]
+dominios_ancora = ["trinks.com", "trinks.com.br"]
+fracas = ["trinks"]
+
+[tecnologias.agendor]
+nome = "Agendor"
+categoria = "agendamento"
+dominios = ["agendor.com.br"]
+dominios_ancora = ["agendor.com.br"]
+fracas = ["agendor"]
+
+[tecnologias.simples_agenda]
+nome = "Simples Agenda"
+categoria = "agendamento"
+dominios = ["simplesagenda.com.br", "simples-agenda.com.br"]
+dominios_ancora = ["simplesagenda.com.br", "simples-agenda.com.br"]
+fracas = ["simples agenda"]
+
+[tecnologias.whatsapp]
+nome = "WhatsApp"
+categoria = "contato"
+dominios = ["wa.me", "api.whatsapp.com", "whatsapp.com"]
+dominios_ancora = ["wa.me", "api.whatsapp.com", "whatsapp.com"]
+fracas = ["whatsapp"]
+
+[tecnologias.chat]
+nome = "Chat"
+categoria = "atendimento"
+dominios = ["tawk.to", "tidio.co", "crisp.chat", "jivochat.com", "intercom.io", "chatwoot.com", "livechatinc.com"]
+dominios_ancora = ["tawk.to", "tidio.co", "crisp.chat", "jivochat.com", "intercom.io", "chatwoot.com", "livechatinc.com"]
+fracas = ["chat online", "fale pelo chat"]
+
+[tecnologias.ga4]
+nome = "Google Analytics 4"
+categoria = "analytics"
+dominios = ["googletagmanager.com", "google-analytics.com"]
+recursos = ["/gtag/js\\?id=G-", "/g/collect"]
+dominios_exigem_recurso = true
+scripts = ["gtag\\s*\\(\\s*['\"]config['\"]\\s*,\\s*['\"]G-"]
+fracas = ["google analytics", "ga4"]
+
+[tecnologias.gtm]
+nome = "Google Tag Manager"
+categoria = "analytics"
+dominios = ["googletagmanager.com"]
+recursos = ["/gtm\\.js"]
+dominios_exigem_recurso = true
+scripts = ["GTM-[A-Z0-9]{5,}"]
+iframes = ["GTM-[A-Z0-9]{5,}"]
+scripts_case_sensitive = true
+fracas = ["tag manager"]
+
+[tecnologias.meta_pixel]
+nome = "Meta Pixel"
+categoria = "analytics"
+dominios = ["connect.facebook.net"]
+recursos = ["/fbevents\\.js"]
+dominios_exigem_recurso = true
+scripts = ["fbq\\s*\\(\\s*['\"]init['\"]"]
+fracas = ["meta pixel", "facebook pixel"]
+
+[tecnologias.https]
+nome = "HTTPS"
+categoria = "seguranca"
+modo = "https"
+
+[tecnologias.viewport_movel]
+nome = "Viewport móvel"
+categoria = "compatibilidade"
+meta = ["^viewport\\b"]
+
+[tecnologias.site_em_construcao]
+nome = "Site em construção"
+categoria = "estado_site"
+fracas = ["site\\s+em\\s+constru[cç][aã]o", "under construction", "coming soon"]
+
+[tecnologias.dominio_estacionado]
+nome = "Domínio estacionado"
+categoria = "estado_dominio"
+dominios = ["parkingcrew.net", "sedoparking.com", "bodis.com", "afternic.com"]
+cabecalhos = ["server\\s*:\\s*parking"]
+fracas = ["domain is parked", "this domain is for sale", "buy this domain", "dom[ií]nio estacionado"]
