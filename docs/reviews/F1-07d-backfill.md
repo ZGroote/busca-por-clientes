@@ -49,3 +49,5 @@ Reinício em 2026-12-03 13:39:47 (ADR-010 revista, pedido do operador): `rpd` 12
 - Execuções `falhou`: 2 e 11 (retomada de mês), 12 e 14 (`ZipError` de 2023-08), 3 (permissão, CNEFE) e 4 (codificação, classificador), as duas últimas refeitas com sucesso.
 - **Envio ao COLD é o gargalo** (~2,4 MB/s, 20–40 min dos ~50 por mês) e os originais somam ~5,6 GB/mês: ~240 GB nos 43 meses. **Cota do destino não verificada por mim.**
 - Faltam 33 meses, ~28 h no ritmo atual. Bloco 2 (2024-03..2024-12) iniciado em seguida.
+
+**Maestro (2026-12-03):** cota do COLD conferida por ele (`rclone about`: 5 TiB, 75 GiB usados), os ~240 GB cabem; envio mantido como está. A queda de 2023-12 fica registrada como **dado da fonte**, sem tratamento especial; ele supõe ser inaptidão em massa por omissão de declarações (hipótese, não verificada).
