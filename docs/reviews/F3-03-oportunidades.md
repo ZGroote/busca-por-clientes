@@ -7,3 +7,5 @@
 4. Testes: um com a saída no formato real do verificador (sem `paginas_prioritarias_lidas` e sem `funcionalidades_procuradas`) → nenhuma oportunidade; um com `agendamento` encontrado → regra de barbearia não dispara.
 
 **Dependência (F2-02, fora desta tarefa):** o verificador ainda não grava `paginas_prioritarias_lidas` nem `funcionalidades_procuradas`, e não aplica os sinais de `config/protocolos.toml`. Até isso existir, o motor não gera oportunidade com dado real.
+
+**Rodada 2: aceita.** Sondagens: agendamento encontrado não dispara; funcionalidade não procurada → `nao_verificado`; procurada e ausente → oportunidade. 22 testes. A dependência na F2-02 continua.
