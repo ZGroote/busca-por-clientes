@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import socket
+import gzip
+import hashlib
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 
@@ -207,7 +210,7 @@ def test_candidate_output_keeps_four_independent_dimensions(tmp_path, monkeypatc
     responses = [
         _Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /"),
         _Reply(200, {"content-type": "text/html"},
-               b'<footer>CNPJ: 11.222.333/0001-81</footer><a href="/booking">Agende</a>'),
+               b'<footer>CNPJ: 11.222.333/0001-81</footer><a href="/agendamento">Agende</a>'),
     ]
     class Storage:
         config = type("Config", (), {"cold_remote": "crypt:test"})()
@@ -223,12 +226,59 @@ def test_candidate_output_keeps_four_independent_dimensions(tmp_path, monkeypatc
     verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config,
                             transport=lambda *args: responses.pop(0), storage=Storage(), min_interval_s=0)
     monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
-    result = verifier.check_candidate("https://example.com/", establishment_cnpj="11222333000181")
+    result = verifier.check_candidate("https://example.com/", establishment_cnpj="11222333000181",
+                                      segment="barbearias")
     assert set(result["observations"]) == {
         "site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades",
     }
     assert result["observations"]["site_titularidade"]["estado"] == "confirmado"
     assert result["observations"]["site_associacao"]["estado"] == "provavel"
+    functionality = result["observations"]["site_funcionalidades"]["valor"]
+    assert functionality["funcionalidades"] == ["agenda"]
+    assert functionality["funcionalidades_procuradas"] == ["agenda", "clube", "contato", "site_mobile"]
+    assert functionality["paginas_prioritarias_lidas"] == {
+        "urls_lidas": ["https://example.com/"], "categorias_encontradas": [], "completa": True,
+    }
+    assert functionality["versao_protocolo"].startswith("sha256:")
+
+
+def test_protocol_signals_find_segment_features_and_only_report_that_segments_catalog():
+    result = analyze_html(
+        '<a href="https://booksy.com/barbearia">Agenda</a><a href="/clube">Clube</a>',
+        segment="barbearias", url="https://example.com/",
+    )
+    assert result.protocol_features == {"agenda", "clube"}
+    assert "loja" not in result.protocol_features
+
+
+def test_saved_html_reextraction_is_local_and_keeps_candidate_url():
+    from ics.site_verifier import reanalisar_html_guardado
+
+    class LocalStorage:
+        def __init__(self):
+            self.data = {}
+
+        def get_local(self, digest):
+            return self.data[digest]
+
+        def put(self, body, *, group, reproducible):
+            digest = hashlib.sha256(body).hexdigest()
+            self.data[digest] = body
+            return digest
+
+    storage = LocalStorage()
+    html_ref = hashlib.sha256(gzip.compress(b'<a href="/agendamento">Agende</a>')).hexdigest()
+    storage.data[html_ref] = gzip.compress(b'<a href="/agendamento">Agende</a>')
+    evidence = json.dumps({"url": "https://example.com/", "urls": ["https://example.com/"],
+                          "html_sha256": [html_ref], "page_sha256": ["a" * 64],
+                          "content_sha256": "b" * 64, "colhido_em": "2026-12-03T10:00:00+00:00",
+                          "paginas_prioritarias_lidas": {"urls_lidas": ["https://example.com/"],
+                              "categorias_encontradas": [], "completa": True}}).encode()
+    evidence_ref = storage.put(evidence, group="fixture", reproducible=False)
+    result = reanalisar_html_guardado(storage, evidence_ref, segment="barbearias")
+    assert result["observations"]["site_funcionalidades"]["valor"]["url_candidata"] == "https://example.com/"
+    assert result["observations"]["site_funcionalidades"]["valor"]["funcionalidades"] == ["agenda"]
+    assert result["evidence_sha256"] != evidence_ref
 
 
 def test_full_html_is_gzipped_and_expires_automatically_at_90_days(tmp_path):
@@ -381,3 +431,11 @@ def test_total_request_deadline_stops_a_dripping_local_server(tmp_path, monkeypa
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_sinal_de_formulario_so_vale_dentro_de_formulario():
+    from ics.site_verifier import analyze_html
+
+    found = lambda html: analyze_html(html, segment="industria", url="https://x.invalid/").protocol_features
+    assert "orcamento_online" not in found("<p>Meu profile e minha file</p><footer>CNPJ, quantidade</footer>")
+    assert "orcamento_online" in found('<form><input type="file" name="desenho"></form>')

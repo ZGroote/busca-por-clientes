@@ -235,6 +235,11 @@ class Fetcher:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, url TEXT NOT NULL,
                 reason TEXT NOT NULL, authorized_at REAL NOT NULL, used_at REAL, request_started REAL
             )""")
+            db.execute("""CREATE TABLE IF NOT EXISTS request_notes (
+                source_id TEXT NOT NULL, started REAL NOT NULL,
+                bytes_received INTEGER NOT NULL, note TEXT NOT NULL,
+                PRIMARY KEY (source_id, started)
+            )""")
             db.execute("CREATE INDEX IF NOT EXISTS request_times ON requests(source_id, started)")
             yield db
 
@@ -301,19 +306,20 @@ class Fetcher:
         return reason, retry_at
 
     def _body_blocks(self, source_id, reply, *, inspect_prefix=False):
-        size = 0
-        try:
-            if inspect_prefix and (prefix := reply.read(65536)):
-                size = len(prefix)
-                yield prefix
-            while chunk := reply.read1(65536):
-                size += len(chunk)
-                yield chunk
-            if reply.length:
-                raise HTTPException("Corpo HTTP incompleto")
-        finally:
-            with self._state() as db:
-                db.execute("UPDATE sources SET bytes = bytes + ? WHERE id = ?", (size, source_id))
+        def account(chunk):
+            if chunk:
+                with self._state() as db:
+                    db.execute("UPDATE sources SET bytes = bytes + ? WHERE id = ?",
+                               (len(chunk), source_id))
+
+        if inspect_prefix and (prefix := reply.read(65536)):
+            account(prefix)
+            yield prefix
+        while chunk := reply.read1(65536):
+            account(chunk)
+            yield chunk
+        if reply.length:
+            raise HTTPException("Corpo HTTP incompleto")
 
     def _read(self, reply, blocks):
         body = bytearray()
@@ -436,7 +442,7 @@ class Fetcher:
             yield response
 
     def verify_site(self, url, *, establishment_name="", establishment_cnpj="",
-                    establishment_cep="", establishment_number=""):
+                    establishment_cep="", establishment_number="", segment=None):
         """Verifica um candidato com transporte SSRF seguro e quotas PSL persistentes."""
         from .site_verifier import SiteVerifier
 
@@ -444,7 +450,8 @@ class Fetcher:
         return verifier.check_candidate(url, establishment_name=establishment_name,
                                        establishment_cnpj=establishment_cnpj,
                                        establishment_cep=establishment_cep,
-                                       establishment_number=establishment_number)
+                                       establishment_number=establishment_number,
+                                       segment=segment)
 
     def _stream(self, source_id, config, url, response, *, manual_exception_id=None):
         attempts = self._attempts(source_id, config, "GET", url=url,

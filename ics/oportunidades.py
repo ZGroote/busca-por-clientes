@@ -72,6 +72,13 @@ def _canonical_features(features, aliases):
     return {aliases.get(feature, feature) for feature in features if isinstance(feature, str)}
 
 
+def _pages_read(value):
+    if value is True:
+        return True
+    return (isinstance(value, dict) and value.get("completa") is True
+            and isinstance(value.get("urls_lidas"), list) and bool(value["urls_lidas"]))
+
+
 def _scalar(value):
     return value if isinstance(value, str) else None
 
@@ -154,7 +161,7 @@ def _verified_candidate(rows, condition, aliases):
                  if row["estado"] in condition["site_titularidade"]]
     required_features = set(condition["funcionalidades_ausentes"])
     full_reads = [row for row in by_attribute["site_funcionalidades"]
-                  if _value(row).get("paginas_prioritarias_lidas") is condition["paginas_prioritarias_lidas"]
+                  if _pages_read(_value(row).get("paginas_prioritarias_lidas")) is condition["paginas_prioritarias_lidas"]
                   and required_features <= _canonical_features(
                       _value(row).get("funcionalidades_procuradas", []), aliases)]
     if not availability or not ownership or not full_reads:
@@ -176,7 +183,7 @@ def _confidence(evidence_rows, full_reads, config, *, technology_states=()):
     formula = config["formula_confianca"]
     # A lacuna vista uma única vez tem confiança baixa, mesmo com os outros sinais confirmados.
     evidence_states = ["confirmado" if row["atributo"] == "site_funcionalidades"
-                       and _value(row).get("paginas_prioritarias_lidas") is True else row["estado"]
+                       and _pages_read(_value(row).get("paginas_prioritarias_lidas")) else row["estado"]
                        for row in evidence_rows if row["atributo"] != "site_tecnologias"]
     evidence_states.extend(technology_states)
     one_read = any(len({row.get("coleta_id") or row.get("evidence_ref") or row["id"]

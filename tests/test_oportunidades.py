@@ -73,6 +73,16 @@ def test_restaurant_gap_requires_complete_verified_site_and_emits_contract_field
     assert all(isinstance(item, int) for item in opportunity["evidencias"])
 
 
+def test_structured_priority_page_coverage_from_site_verifier_is_accepted():
+    rows = _observations()
+    rows[-1]["valor"]["paginas_prioritarias_lidas"] = {
+        "urls_lidas": ["https://exemplo.invalid/"],
+        "categorias_encontradas": ["contato"], "completa": True,
+    }
+    opportunity, = _opportunities(rows)
+    assert opportunity["oportunidade_id"] == "restaurante_sem_canal_pedido"
+
+
 def test_no_site_candidate_is_manual_investigation_not_a_need_for_a_site():
     result = avaliar_oportunidades(_observations(candidate=False))
     assert result["estado"] == "nao_localizado"

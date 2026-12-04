@@ -320,6 +320,7 @@ def test_stream_only_publishes_evidence_after_consumption(server, client, clock)
         assert 0 < len(first) <= 65536
         assert stream.sha256 is stream.size is None
     assert stream_evidence(fetcher) == []
+    assert fetcher.stats()["test"]["bytes"] == len(first)
     with fetcher.fetch_stream("test", url) as stream:
         assert b"".join(stream) == body
         assert stream.sha256 == sha256(body).hexdigest()

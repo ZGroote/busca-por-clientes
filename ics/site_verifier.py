@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PSL = ROOT / "config" / "public_suffix_list.dat"
 MAX_DECOMPRESSED = 2 * 1024 * 1024
 MAX_WIRE = 16 * 1024 * 1024
-EXTRACTOR = "site-v1"
+EXTRACTOR = "site-v2"
 SOURCE = "site_estabelecimento"
 _CONTACT = re.compile(r"(?i)\b(?:desenvolvido|feito|criado|powered)\s+(?:por|by)\b")
 _INTERMEDIARY = re.compile(r"(?i)\b(?:pagamento|processado\s+por|intermediado\s+por|marketplace|vendido\s+e\s+entregue\s+por|hospedado\s+por|pagseguro|mercado\s*pago|paypal|stripe|pagar\.me|adyen)\b")
@@ -45,6 +45,7 @@ _CEP = re.compile(r"(?<!\d)\d{5}-?\d{3}(?!\d)")
 _NUMBER = re.compile(r"(?i)\b(?:n(?:[º°o.]|ú?mero)?|n[uú]mero)\s*[:#.-]?\s*(\d+[A-Z]?)\b")
 _JS_PROMPT = re.compile(r"(?is)(?:ative|habilite|enable|activate|turn\s+on).{0,60}javascript|javascript.{0,60}(?:necess[aá]rio|required|enabled|habilitado)")
 SITE_PLATFORMS = ROOT / "config" / "site_platforms.toml"
+PROTOCOLS = ROOT / "config" / "protocolos.toml"
 
 
 class SiteVerificationError(RuntimeError):
@@ -200,6 +201,8 @@ class PageAnalysis:
     links: tuple[tuple[str, str], ...]
     confirmed_features: set[str]
     visible_text: str
+    protocol_features: set[str]
+    confirmed_protocol_features: set[str]
 
 
 def _normalized(value):
@@ -207,6 +210,20 @@ def _normalized(value):
 
     return "".join(char for char in unicodedata.normalize("NFKD", value).casefold()
                    if not unicodedata.combining(char) and char.isalnum())
+
+
+def _priority_category(url, label=""):
+    priorities = {
+        "contato": ("contato", "contact", "fale-conosco", "fale conosco"),
+        "sobre": ("sobre", "about", "quem-somos", "quem somos"),
+        "termos": ("termos", "terms", "condicoes", "conditions"),
+        "privacidade": ("privacidade", "privacy", "lgpd"),
+        "servicos": ("servicos", "services", "especialidades"),
+        "produtos": ("produtos", "products", "catalogo", "catalog"),
+    }
+    value = _normalized(f"{urlsplit(url).path} {label}")
+    return next((category for category, words in priorities.items()
+                 if any(_normalized(word) in value for word in words)), None)
 
 
 def _platforms(path=SITE_PLATFORMS):
@@ -223,8 +240,92 @@ def _has_feature_word(value, words):
     return re.search(r"(?<!\w)(?:" + "|".join(map(re.escape, words)) + r")(?!\w)", value, re.I) is not None
 
 
+def _protocols(path=PROTOCOLS):
+    try:
+        raw = Path(path).read_bytes()
+        config = tomllib.loads(raw.decode("utf-8"))
+        config["segmentos"]
+    except (OSError, KeyError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        raise ValueError("Protocolos de site ausentes ou inválidos") from error
+    return config, "sha256:" + hashlib.sha256(raw).hexdigest()
+
+
+def _protocol_signal(signal, html, links, segment, common, url):
+    prefix, _, value = signal.partition(":")
+    lowered, needle = html.casefold(), value.casefold()
+    if prefix == "comum":
+        return any(_protocol_signal(item, html, links, segment, common, url)
+                   for item in common.get(value, []))
+    if prefix == "dominio":
+        values = [href for href, _ in links]
+        values.extend(re.findall(r"(?i)\b(?:href|src|action)\s*=\s*['\"]([^'\"]+)", html))
+        for href in values:
+            host = urlsplit(href).hostname
+            if host:
+                host = host.encode("idna").decode("ascii").lower()
+                if host == needle or host.endswith("." + needle):
+                    return True
+        return False
+    if prefix == "href":
+        return any(needle in href.casefold() for href, _ in links)
+    if prefix == "sufixo_host":
+        host = (urlsplit(url).hostname or "").casefold()
+        return host.endswith(needle.lstrip("."))
+    if prefix == "pdf":
+        return any(".pdf" in href.casefold() and needle in href.casefold() for href, _ in links)
+    if prefix == "jsonld":
+        blocks = re.findall(r"(?is)<script[^>]*type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>", html)
+        if value.startswith("@type="):
+            expected = re.escape(value.split("=", 1)[1])
+            return any(re.search(r"(?i)@type\s*[\"']?\s*:\s*[\"']?" + expected + r"\b", block)
+                       for block in blocks)
+        return any(needle in block.casefold() for block in blocks)
+    if prefix == "iframe":
+        blocks = re.findall(r"(?is)<iframe\b[^>]*>.*?</iframe>|<iframe\b[^>]*/?>", html)
+        return any(needle in block.casefold() for block in blocks)
+    if prefix == "script":
+        blocks = re.findall(r"(?is)<script\b[^>]*>.*?</script>|<script\b[^>]*/?>", html)
+        return any(needle in block.casefold() for block in blocks)
+    if prefix == "meta":
+        blocks = re.findall(r"(?is)<meta\b[^>]*>", html)
+        return any(needle in block.casefold() for block in blocks)
+    if prefix == "script_ou_meta":
+        blocks = re.findall(r"(?is)<script\b[^>]*>.*?</script>|<meta\b[^>]*>", html)
+        return any(needle in block.casefold() for block in blocks)
+    if prefix in {"campo_form", "campo_input", "pagina_form"}:
+        blocks = re.findall(r"(?is)<(?:form|input|select|textarea)\b[^>]*>", html)
+        return any(needle in block.casefold() for block in blocks)
+    # Os demais sinais são marcadores de integração/plugin existentes no HTML coletado.
+    return needle in lowered
+
+
+def _protocol_features(html, links, *, segment, url, protocols_path):
+    config, version = _protocols(protocols_path)
+    if segment is None:
+        return set(), set(), [], version
+    protocol = config["segmentos"].get(segment)
+    if not isinstance(protocol, dict):
+        raise ValueError(f"Segmento ausente em protocolos.toml: {segment}")
+    common = config.get("sinais_comuns", {})
+    features, confirmed, searched = set(), set(), []
+    for item in protocol.get("funcionalidades", []):
+        feature_id = item["id"]
+        searched.append(feature_id)
+        matches = [signal for signal in item.get("sinais", [])
+                   if _protocol_signal(signal, html, links, segment, common, url)]
+        if matches:
+            features.add(feature_id)
+            # Domain/provider and structural markup signals are deterministic matches.
+            if any(signal.partition(":")[0] in {"dominio", "href", "jsonld", "script", "script_ou_meta",
+                                                       "iframe", "pdf", "comum", "plugin"}
+                   for signal in matches):
+                confirmed.add(feature_id)
+    return features, confirmed, searched, version
+
+
 def analyze_html(html: str, *, establishment_name: str = "", establishment_cep: str = "",
-                 establishment_number: str = "", platforms_path=SITE_PLATFORMS) -> PageAnalysis:
+                 establishment_number: str = "", platforms_path=SITE_PLATFORMS,
+                 segment=None, protocols_path=PROTOCOLS, url="") -> PageAnalysis:
     parser = _Page()
     parser.feed(html)
     lines = parser.text
@@ -264,6 +365,25 @@ def analyze_html(html: str, *, establishment_name: str = "", establishment_cep: 
             elif _has_feature_word(f"{urlsplit(href).path} {label}", words):
                 features.add(feature)
     text = " ".join(lines)
+    protocol_features, confirmed_protocol_features, _, _ = _protocol_features(
+        html, parser.links, segment=segment, url=url, protocols_path=protocols_path)
+    if segment is not None:
+        ids = {item["id"] for item in _protocols(protocols_path)[0]["segmentos"][segment].get("funcionalidades", [])}
+        for legacy, canonical in (("agendamento", "agenda"), ("loja", "loja"), ("pedido", "pedido")):
+            if legacy in features and canonical in ids:
+                protocol_features.add(canonical)
+                if legacy in confirmed_features:
+                    confirmed_protocol_features.add(canonical)
+        from .tecnologias import detectar_tecnologias
+
+        detections = detectar_tecnologias(html, {}, url).get("site_tecnologias", {}).get("valor", {}).get("tecnologias", [])
+        categories = {item.get("categoria") for item in detections if item.get("estado") in {"confirmado", "provavel"}}
+        for category, feature in (("agendamento", "agenda"), ("cardapio_delivery", "pedido")):
+            if category in categories and feature in ids:
+                protocol_features.add(feature)
+                if any(item.get("categoria") == category and item.get("estado") == "confirmado"
+                       for item in detections):
+                    confirmed_protocol_features.add(feature)
     cep = re.sub(r"\D", "", establishment_cep)
     number = _normalized(establishment_number)
     page_ceps = {re.sub(r"\D", "", item) for item in _CEP.findall(text)}
@@ -281,7 +401,7 @@ def analyze_html(html: str, *, establishment_name: str = "", establishment_cep: 
         if value and value not in snippets:
             snippets.append(value)
     return PageAnalysis(cnpjs, features, name_match, address_number, tuple(snippets), tuple(parser.links),
-                        confirmed_features, text)
+                        confirmed_features, text, protocol_features, confirmed_protocol_features)
 
 
 def requires_javascript(html: str) -> bool:
@@ -360,7 +480,7 @@ class SiteVerifier:
     def __init__(self, *, state_path=Path(r"C:\ics\state\fetch.sqlite3"), storage=None,
                  transport=None, max_pages=3, min_interval_s=10, timeout_s=20,
                  config_path=ROOT / "config" / "sources.toml",
-                 platforms_path=SITE_PLATFORMS):
+                 platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
         self.state_path = Path(state_path)
         self.storage = storage
         self.transport = transport or _request_pinned
@@ -369,6 +489,7 @@ class SiteVerifier:
         self.timeout_s = timeout_s
         self.config_path = Path(config_path)
         self.platforms_path = Path(platforms_path)
+        self.protocols_path = Path(protocols_path)
         self.psl = PSL
 
     @staticmethod
@@ -492,7 +613,7 @@ class SiteVerifier:
         return None if rules.can_fetch("ICS/0.0.1", url) else "robots_disallow"
 
     def check_candidate(self, url, *, establishment_name="", establishment_cnpj="",
-                        establishment_cep="", establishment_number=""):
+                        establishment_cep="", establishment_number="", segment=None):
         try:
             with self.config_path.open("rb") as file:
                 enabled = tomllib.load(file)["sources"][SOURCE]["enabled"]
@@ -516,19 +637,28 @@ class SiteVerifier:
         if "html" not in content_type and body.lstrip()[:1] != b"<":
             raise SiteUnavailable("Resposta não é HTML")
         page_bodies = [body]
-        analyse = lambda page: analyze_html(page, establishment_name=establishment_name,
-                                            establishment_cep=establishment_cep,
-                                            establishment_number=establishment_number,
-                                            platforms_path=self.platforms_path)
-        analyses = [analyse(html)]
+        def analyse(page, page_url):
+            return analyze_html(page, establishment_name=establishment_name,
+                                establishment_cep=establishment_cep,
+                                establishment_number=establishment_number,
+                                platforms_path=self.platforms_path, segment=segment,
+                                protocols_path=self.protocols_path, url=page_url)
+        analyses = [analyse(html, url)]
         base_domain = registrable_domain(self.validate_url(url).hostname)
-        priority = ("contato", "contact", "sobre", "about", "termos", "terms", "privacidade", "privacy")
-        prioritized = sorted((item for item in analyses[0].links if any(
-            word in (item[0] + " " + item[1]).lower() for word in priority)), key=lambda item: next(
-            (i for i, word in enumerate(priority) if word in (item[0] + " " + item[1]).lower()), 99))
+        priority_order = ("contato", "sobre", "termos", "privacidade", "servicos", "produtos")
+        prioritized = []
+        for item in analyses[0].links:
+            category = _priority_category(item[0], item[1])
+            if category:
+                prioritized.append((category, item))
+        prioritized.sort(key=lambda entry: priority_order.index(entry[0]))
         visited = {url}
-        for href, _ in prioritized:
+        read_urls = [url]
+        read_categories = {_priority_category(url)} - {None}
+        prioritized_unread = False
+        for category, (href, _) in prioritized:
             if len(analyses) >= self.max_pages:
+                prioritized_unread = True
                 break
             target = urljoin(url, href)
             try:
@@ -539,24 +669,36 @@ class SiteVerifier:
                     page = self.get(target)
                     page_body = self.decompress(page.body, page.headers.get("content-encoding"))
                     page_bodies.append(page_body)
-                    analyses.append(analyse(page_body.decode("utf-8", "replace")))
+                    analyses.append(analyse(page_body.decode("utf-8", "replace"), target))
+                    read_urls.append(target)
+                    read_categories.add(category)
             except SiteVerificationError:
+                prioritized_unread = True
                 continue
         cnpjs = set().union(*(item.cnpjs for item in analyses))
         features = set().union(*(item.features for item in analyses))
         confirmed_features = set().union(*(item.confirmed_features for item in analyses))
+        protocol_features = set().union(*(item.protocol_features for item in analyses))
+        confirmed_protocol_features = set().union(*(item.confirmed_protocol_features for item in analyses))
+        protocol_config, protocol_version = _protocols(self.protocols_path)
+        searched_features = protocol_config["segmentos"].get(segment, {}).get("funcionalidades", []) if segment else []
         analysis = PageAnalysis(cnpjs, features, any(item.name_cep_match for item in analyses),
                                 any(item.address_number for item in analyses),
                                 tuple(dict.fromkeys(snippet for item in analyses for snippet in item.snippets)),
                                 tuple(dict.fromkeys(link for item in analyses for link in item.links)),
-                                confirmed_features, " ".join(item.visible_text for item in analyses))
+                                confirmed_features, " ".join(item.visible_text for item in analyses),
+                                protocol_features, confirmed_protocol_features)
         page_hashes = [hashlib.sha256(page_body).hexdigest() for page_body in page_bodies]
         digest = hashlib.sha256(json.dumps(page_hashes, separators=(",", ":")).encode("ascii")).hexdigest()
         html_group, html_refs = store_site_html(self.state_path, storage, page_bodies,
                                                 collected_at=collected_at)
-        evidence = json.dumps({"url": url, "urls": [url, *sorted(visited - {url})],
+        pages_read = {"urls_lidas": read_urls, "categorias_encontradas": sorted(read_categories),
+                      "completa": not prioritized_unread}
+        evidence = json.dumps({"url": url, "urls": read_urls,
                                "content_sha256": digest, "page_sha256": page_hashes,
                                "html_sha256": html_refs, "html_group": html_group,
+                               "paginas_prioritarias_lidas": pages_read,
+                               "versao_protocolo": protocol_version,
                                "colhido_em": collected_at.isoformat(),
                                "extrator_versao": EXTRACTOR, "cabecalhos": {k: v for k, v in reply.headers.items()
                                if k in ("content-type", "last-modified", "etag")},
@@ -566,8 +708,8 @@ class SiteVerifier:
         ref = storage.put(evidence, group=f"evidencia/site_estabelecimento/{date.today():%Y-%m}", reproducible=False)
         cnpj = re.sub(r"\W", "", establishment_cnpj.upper())
         owns = cnpj in analysis.cnpjs if cnpj else False
-        feature_state = ("confirmado" if analysis.confirmed_features else
-                         "provavel" if analysis.features else "nao_verificado")
+        feature_state = ("confirmado" if confirmed_protocol_features else
+                         "provavel" if protocol_features else "nao_verificado")
         result = {
             "site_disponibilidade": {"estado": "confirmado", "valor": {"http_status": reply.status}},
             "site_titularidade": {"estado": "confirmado" if owns and len(analysis.cnpjs) == 1 else
@@ -580,14 +722,18 @@ class SiteVerifier:
                                 "provavel" if owns and analysis.features else "nao_verificado",
                                 "valor": {"canal_estrutural": sorted(analysis.features)}},
             "site_funcionalidades": {"estado": feature_state,
-                                     "valor": {"funcionalidades": sorted(analysis.features),
-                                               "confirmadas": sorted(analysis.confirmed_features)}},
+                                     "valor": {"url_candidata": url,
+                                               "funcionalidades": sorted(protocol_features),
+                                               "confirmadas": sorted(confirmed_protocol_features),
+                                               "funcionalidades_procuradas": [item["id"] for item in searched_features],
+                                               "paginas_prioritarias_lidas": pages_read,
+                                               "versao_protocolo": protocol_version}},
         }
         return {"status": reply.status, "analysis": analysis, "observations": result,
                 "content_sha256": digest, "evidence_sha256": ref, "evidence": evidence}
 
     def check_candidates(self, site_candidates, email_domains=(), *, establishment_name="", establishment_cnpj="",
-                         establishment_cep="", establishment_number=""):
+                         establishment_cep="", establishment_number="", segment=None):
         urls = list(site_candidates)
         urls.extend(f"https://{domain.rsplit('@', 1)[-1].strip().lower()}/" for domain in email_domains if domain)
         results = []
@@ -595,7 +741,8 @@ class SiteVerifier:
             try:
                 results.append({"candidate": url, "result": self.check_candidate(
                     url, establishment_name=establishment_name, establishment_cnpj=establishment_cnpj,
-                    establishment_cep=establishment_cep, establishment_number=establishment_number)})
+                    establishment_cep=establishment_cep, establishment_number=establishment_number,
+                    segment=segment)})
             except SiteVerificationError as error:
                 failure = type(error).__name__
                 state = "nao_localizado" if isinstance(error, SiteDNSNotFound) else "nao_verificado"
@@ -643,14 +790,15 @@ def record_observations(conn, entity_id, candidate_url, result, reference: date)
 
 
 def verify_site(url, *, establishment_name="", establishment_cnpj="",
-                establishment_cep="", establishment_number=""):
+                establishment_cep="", establishment_number="", segment=None):
     """Entrada pública de coleta em ics.fetch, sempre sujeita ao gate do piloto."""
     from .fetch import _default
 
     return _default.verify_site(url, establishment_name=establishment_name,
                                 establishment_cnpj=establishment_cnpj,
                                 establishment_cep=establishment_cep,
-                                establishment_number=establishment_number)
+                                establishment_number=establishment_number,
+                                segment=segment)
 
 
 def store_site_html(state_path, storage, pages, *, collected_at=None):
@@ -699,6 +847,56 @@ def expire_site_html(state_path, storage, *, now=None):
             db.execute("DELETE FROM site_html_retention WHERE group_name = ?", (group,))
         expired.extend(hashes)
     return expired
+
+
+def reanalisar_html_guardado(storage, evidence_sha256, *, segment, establishment_name="",
+                             establishment_cep="", establishment_number="",
+                             platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
+    """Reextrai localmente o HTML do piloto e retorna fatos prontos para record_observations."""
+    previous = json.loads(storage.get_local(evidence_sha256).decode("utf-8"))
+    html_refs = previous.get("html_sha256")
+    urls = previous.get("urls")
+    if not isinstance(html_refs, list) or not html_refs or not isinstance(urls, list) or len(urls) != len(html_refs):
+        raise ValueError("Evidência não contém referências locais alinhadas de HTML e URL")
+    analyses = []
+    for ref, page_url in zip(html_refs, urls):
+        body = gzip.decompress(storage.get_local(ref))
+        analyses.append(analyze_html(body.decode("utf-8", "replace"),
+                                     establishment_name=establishment_name,
+                                     establishment_cep=establishment_cep,
+                                     establishment_number=establishment_number,
+                                     platforms_path=platforms_path, segment=segment,
+                                     protocols_path=protocols_path, url=page_url))
+    protocol_config, protocol_version = _protocols(protocols_path)
+    protocol_features = set().union(*(item.protocol_features for item in analyses))
+    confirmed = set().union(*(item.confirmed_protocol_features for item in analyses))
+    searched = [item["id"] for item in protocol_config["segmentos"][segment].get("funcionalidades", [])]
+    pages_read = previous.get("paginas_prioritarias_lidas", {
+        "urls_lidas": urls, "categorias_encontradas": [], "completa": False,
+    })
+    old_date = previous.get("colhido_em", "")
+    digest = previous.get("content_sha256")
+    if not isinstance(digest, str) or not digest:
+        raise ValueError("Evidência não contém o hash original do conteúdo")
+    output = {**previous, "content_sha256": digest, "extrator_versao": EXTRACTOR,
+              "versao_protocolo": protocol_version, "reextraido_de": evidence_sha256,
+              "fragmentos": [{"seletor": "texto_visivel", "texto": value}
+                             for value in dict.fromkeys(snippet for item in analyses for snippet in item.snippets)],
+              "paginas_prioritarias_lidas": pages_read}
+    evidence = json.dumps(output, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    group_date = date.fromisoformat(old_date[:10]) if old_date else date.today()
+    evidence_ref = storage.put(evidence, group=f"evidencia/site_estabelecimento/{group_date:%Y-%m}",
+                               reproducible=False)
+    return {"content_sha256": digest, "evidence_sha256": evidence_ref,
+            "evidence": evidence,
+            "observations": {"site_funcionalidades": {
+                "estado": "confirmado" if confirmed else "provavel" if protocol_features else "nao_verificado",
+                "valor": {"url_candidata": previous["url"],
+                          "funcionalidades": sorted(protocol_features),
+                          "confirmadas": sorted(confirmed),
+                          "funcionalidades_procuradas": searched,
+                          "paginas_prioritarias_lidas": pages_read,
+                          "versao_protocolo": protocol_version}}}}
 
 
 def main(argv=None):
