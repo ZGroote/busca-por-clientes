@@ -1,0 +1,103 @@
+# Motor v0: prioridade é apenas ordem de investigação, nunca probabilidade ou valor de venda.
+mapa_funcionalidades = { agendamento = "agenda" }
+
+[pesos.relevancia]
+alta = 3
+media = 2
+baixa = 1
+nao_aplicavel = 0
+
+[pesos.confianca]
+alta = 3
+media = 2
+baixa = 1
+
+[formula_confianca]
+todas_confirmadas = "alta"
+alguma_provavel = "media"
+ausencia_uma_coleta = "baixa"
+prioridade = "peso_relevancia * peso_confianca"
+
+[[regras]]
+id = "restaurante_sem_canal_pedido"
+status = "observavel"
+segmentos = ["restaurantes"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["pedido"] }
+categoria = "canal_digital"
+descricao = "Site de restaurante verificado sem canal público de pedidos localizado."
+beneficio_potencial = "Um fluxo de pedidos mais claro pode facilitar o acesso do cliente ao canal disponível."
+complexidade = "media"
+solucoes_existentes = ["cardápio digital", "pedido pelo site", "integração com canal de pedidos existente"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "barbearia_agendamento_whatsapp"
+status = "observavel"
+segmentos = ["barbearias"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["agenda"], tecnologias_presentes = ["whatsapp"] }
+categoria = "agendamento"
+descricao = "WhatsApp foi localizado no site da barbearia, mas não foi localizada agenda pública."
+beneficio_potencial = "Uma opção de agendamento estruturado pode complementar o canal de contato observado."
+complexidade = "baixa"
+solucoes_existentes = ["Booksy", "Trinks", "AppBarber", "agenda própria"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "clinica_sem_portal_ou_agendamento"
+status = "observavel"
+segmentos = ["clinicas"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["agenda", "resultados"] }
+categoria = "autoatendimento"
+descricao = "Site de clínica verificado sem agendamento público nem portal de resultados localizado."
+beneficio_potencial = "Um canal público de autoatendimento pode ajudar pacientes a encontrar o próximo passo."
+complexidade = "alta"
+solucoes_existentes = ["Doctoralia", "BoaConsulta", "portal do paciente", "agenda integrada"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "industria_catalogo_tecnico"
+status = "observavel"
+segmentos = ["industria"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["catalogo"] }
+categoria = "informacao_tecnica"
+descricao = "Site de indústria verificado sem catálogo técnico navegável localizado."
+beneficio_potencial = "Um catálogo pesquisável pode facilitar a consulta de produtos e especificações."
+complexidade = "media"
+solucoes_existentes = ["catálogo técnico navegável", "fichas de produto estruturadas"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "imobiliaria_visualizacao_interativa"
+status = "observavel"
+segmentos = ["imobiliarias"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["tour"] }
+categoria = "apresentacao_digital"
+descricao = "Site de imobiliária verificado sem visualização interativa de imóveis localizada."
+beneficio_potencial = "Recursos visuais interativos podem oferecer outra forma de explorar os imóveis anunciados."
+complexidade = "alta"
+solucoes_existentes = ["tour virtual 360°", "visualização interativa de imóvel"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "construtora_apresentacao_3d"
+status = "nao_observavel_ainda"
+segmentos = ["construcao_e_reparos_no_local"]
+condicao = { estado = "nao_observavel_ainda", observacao = "visualizacao_3d" }
+categoria = "apresentacao_3d"
+descricao = "Apresentação tridimensional de empreendimentos."
+beneficio_potencial = "Não avaliado nesta versão."
+complexidade = "alta"
+solucoes_existentes = ["modelo 3D interativo", "tour virtual"]
+requer_validacao_humana = true
+
+[[regras]]
+id = "loja_identidade_visual_canais"
+status = "nao_observavel_ainda"
+segmentos = ["lojas_vestuario"]
+condicao = { estado = "nao_observavel_ainda", observacao = "identidade_visual_multicanal" }
+categoria = "identidade_visual"
+descricao = "Consistência de identidade visual entre canais."
+beneficio_potencial = "Não avaliado nesta versão."
+complexidade = "media"
+solucoes_existentes = ["guia de identidade visual", "revisão humana dos canais"]
+requer_validacao_humana = true
