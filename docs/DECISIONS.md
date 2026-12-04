@@ -184,3 +184,6 @@ Formato: contexto → decisão → consequências. Só o Maestro aprova; mudanç
     - `nao_avaliavel` = página dependente de JavaScript, ou item do protocolo sem sinal detectável definido.
     - robots.txt com outros 4xx (400, 405, 451 etc.) = não coleta.
     - `conflitante` exige **CNPJ diferente (outra raiz) identificado como responsável**. Nome de marca diferente sem CNPJ não prova outra empresa (nome fantasia e marca podem divergir): o caso da contabilidade de outra cidade sem CNPJ fica `nao_verificado`.
+    - **Nome distintivo** (item 4): de razão social e nome fantasia saem sufixos societários, conectivos, a cidade, o nome da UF, palavras genéricas de ramo, tokens de 1 caractere e a lista (em `config/`, não no código) de palavras comuns demais: central, nova/novo, brasil, bom/boa, real, top, mais, master, prime, express, center, mega, super, ouro, sol, lider, arte, vida. Alfanuméricos curtos (`E2`) contam. Se não sobrar nada, o nome não conta. Todas as palavras restantes de **um** dos nomes devem aparecer inteiras no título ou cabeçalho, sempre junto com o domínio declarado e a cidade.
+    - robots.txt com 429: não repete na execução e bloqueia o domínio até o `Retry-After`.
+    - Protocolo genérico: 6 regras, confiança baixa, só para segmento sem protocolo próprio. **Depois deste item os critérios ficam congelados.**
