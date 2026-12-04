@@ -94,7 +94,7 @@ user_agent = "ICS/0.0.1"
 # Sites candidatos; habilitar somente após aprovação do piloto (ADR-012).
 [sources.site_estabelecimento]
 enabled = false
-max_pages = 3
+max_pages = 5
 min_interval_s = 10
 timeout_s = 20
 max_decompressed_bytes = 2097152
