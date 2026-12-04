@@ -106,3 +106,23 @@ Listagem de `2024-10/` consultada uma vez (2026-12-04, PROPFIND): só os arquivo
 ### Conferência com 2024-11 (2026-12-04)
 
 Dos 5.353 estabelecimentos ausentes em 2024-10, **5.353 voltaram** em 2024-11 (0 ainda sumidos; os 1.681 baixados também). Entre 2024-09 e 2024-11 nenhuma chave some. 2024-11: 104.601 chaves, 0 linhas repetidas. Defeito isolado em 2024-10; B4 retomado. O `2024-10` no DEV fica como está até o replay no DEV UTF8 (cobertura `parcial`, F1-07g).
+
+## Relatório do bloco 2 (2024-03..2024-12), concluído 2026-12-04
+
+| Mês | São Carlos | Ativos | Observações novas | Apareceram | Min |
+|---|---|---|---|---|---|
+| 2024-03 | 98.764 | 42.139 | 12.303 | 594 | 49 |
+| 2024-04 | 99.463 | 42.578 | 14.615 | 747 | 56 |
+| 2024-05 | 100.014 | 42.763 | 12.604 | 595 | 82 |
+| 2024-06 | 100.526 | 43.038 | 10.657 | 535 | 48 |
+| 2024-07 | 101.190 | 43.397 | 13.746 | 694 | 51 |
+| 2024-08 | 102.028 | 43.989 | 16.262 | 869 | 47 |
+| 2024-09 | 102.841 | 42.157 | 21.299 | 861 | 51 |
+| 2024-10 | 98.081 | 39.609 | 11.592 | 578 | 6 |
+| 2024-11 | 103.953 | 42.959 | 12.597 | 5.965 | 47 |
+| 2024-12 | 104.554 | 43.340 | 13.111 | 657 | 52 |
+
+Presença: 0 sumiços em todos os pares, **exceto 2024-09→2024-10 (5.353)**, todos de volta em 2024-11 (por isso 5.965 "apareceram"). 0 bloqueios (403/429/503). Banco 1,55 GB; ~6 GB de originais por mês enviados ao COLD.
+- 2024-10: publicação defeituosa da Receita (ver abaixo); os 47 min do mês não aparecem porque a retomada saiu do cache. Fica para o replay no DEV UTF8 como `parcial`.
+- Interrupções do bloco: instabilidade da Receita (00:00–01:30) e as linhas repetidas de 2024-10.
+- Faltam 23 meses (2025-01..2026-11), ~18 h no ritmo atual. Bloco 3 (2025-01..2025-10) iniciado em seguida.
