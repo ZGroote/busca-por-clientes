@@ -20,7 +20,7 @@ def test_protocolos():
     cadastrados = protocolos["segmentos"]
     assert cadastrados
     assert cadastrados.keys() <= segmentos.keys()
-    assert "industrias" not in cadastrados
+    assert "industria" in cadastrados
     for chave, protocolo in cadastrados.items():
         assert protocolo["canais"], chave
         funcionalidades = protocolo["funcionalidades"]

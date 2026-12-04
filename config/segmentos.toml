@@ -6,7 +6,7 @@
 # Fonte Natureza Juridica: Tabela de Natureza Juridica CONCLA/IBGE (https://concla.ibge.gov.br/estrutura/natjur-estrutura/natureza-juridica-2021)
 # Data de acesso: 2026-12-03
 
-versao = "3"
+versao = "4"
 
 [segmentos]
 restaurantes = { nome = "Restaurantes", relevancia = "alta", operacao = "presencial" }
@@ -41,6 +41,7 @@ servicos_administrativos = { nome = "Servicos administrativos e apoio", relevanc
 agropecuaria = { nome = "Agropecuaria", relevancia = "baixa", operacao = "indefinida" }
 transporte = { nome = "Transporte e entregas", relevancia = "baixa", operacao = "indefinida" }
 holdings_sem_operacao = { nome = "Holdings e Sem Operacao Aberta", relevancia = "nao_aplicavel", operacao = "indefinida" }
+industria = { nome = "Industria de transformacao", relevancia = "media", operacao = "indefinida" }
 outros = { nome = "Outros", relevancia = "baixa", operacao = "indefinida" }
 
 [cnae]
@@ -160,6 +161,34 @@ outros = { nome = "Outros", relevancia = "baixa", operacao = "indefinida" }
 "4930202" = { segmento = "transporte", descricao = "TRANSPORTE RODOVIÁRIO DE CARGA, EXCETO PRODUTOS PERIGOSOS E MUDANÇAS, INTERMUNICIPAL, INTERESTADUAL E INTERNACIONAL", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/4930202", acesso = "2026-12-03" }
 "5320202" = { segmento = "transporte", descricao = "SERVIÇOS DE ENTREGA RÁPIDA", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5320202", acesso = "2026-12-03" }
 "5229099" = { segmento = "transporte", descricao = "OUTRAS ATIVIDADES AUXILIARES DOS TRANSPORTES TERRESTRES NÃO ESPECIFICADAS ANTERIORMENTE", fonte = "https://servicodados.ibge.gov.br/api/v2/cnae/subclasses/5229099", acesso = "2026-12-03" }
+
+# v4 (decisao do Maestro, brief paragrafo 8): industria de transformacao, secao C da CNAE 2.3
+# (divisoes 10 a 33). Vale so para subclasses sem mapeamento proprio em [cnae] (ex.: padarias).
+[divisao]
+"10" = "industria"
+"11" = "industria"
+"12" = "industria"
+"13" = "industria"
+"14" = "industria"
+"15" = "industria"
+"16" = "industria"
+"17" = "industria"
+"18" = "industria"
+"19" = "industria"
+"20" = "industria"
+"21" = "industria"
+"22" = "industria"
+"23" = "industria"
+"24" = "industria"
+"25" = "industria"
+"26" = "industria"
+"27" = "industria"
+"28" = "industria"
+"29" = "industria"
+"30" = "industria"
+"31" = "industria"
+"32" = "industria"
+"33" = "industria"
 
 [natureza]
 # Fonte: Tabela de Natureza Juridica 2021 CONCLA/IBGE (https://concla.ibge.gov.br/estrutura/natjur-estrutura/natureza-juridica-2021), acesso 2026-12-03

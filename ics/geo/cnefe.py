@@ -402,7 +402,7 @@ def _write_report(report: dict) -> Path:
 
 def main(argv=None, *, fetcher=None, storage=None, conn=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env", choices=("dev",), default="dev")
+    parser.add_argument("--env", choices=("dev", "lab"), default="dev")
     args = parser.parse_args(argv)
     started = time.perf_counter()
     owns_conn = conn is None

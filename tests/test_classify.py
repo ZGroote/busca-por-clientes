@@ -210,7 +210,7 @@ def test_prioridade_fila_rejeita_relevancia_desconhecida(api):
 
 def test_config_real_restringe_exclusao_da_fila_a_holdings_e_naturezas_especificas(api):
     rules = api.load_rules(ROOT / "config" / "segmentos.toml")
-    assert rules["versao"] == "3"
+    assert rules["versao"] == "4"
     assert rules["natureza"]["nao_aplicavel"] == ["1*", "3085", "3999", "5*"]
 
     priorities = {key: api.prioridade_fila(segment["relevancia"])
@@ -421,3 +421,17 @@ def test_app_connection_utf8_preserva_acentos_jsonb_em_banco_win1252(api, rules,
         assert saved == record
         assert app.execute("SHOW client_encoding").fetchone() == ("UTF8",)
     assert api.classify(saved, rules)["segmento"] == "barbearias"
+
+
+def test_divisao_cnae_so_vale_sem_mapeamento_proprio():
+    from ics import classify
+
+    rules = classify.load_rules()
+    choose = lambda cnae: classify.choose_segment({}, rules, cnae)
+    assert choose("2511000") == ("industria", "divisao_cnae")
+    assert choose("3321000") == ("industria", "divisao_cnae")
+    assert choose("1091102") == ("padarias", "cnae_principal")
+    assert choose("0990499") == ("outros", "cnae_nao_mapeado")
+    assert choose("3511501") == ("outros", "cnae_nao_mapeado")
+    assert choose(None) == ("outros", "cnae_ausente")
+    assert rules["segmentos"]["industria"]["relevancia"] == "media"

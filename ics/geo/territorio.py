@@ -512,7 +512,7 @@ def _download_and_clip(fetcher: Fetcher, url: str, tmp_dir: Path, filename: str)
 
 def main(argv=None, *, fetcher=None, storage=None, conn=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env", choices=("dev",), default="dev")
+    parser.add_argument("--env", choices=("dev", "lab"), default="dev")
     parser.add_argument("--exportar", type=Path, default=None)
     args = parser.parse_args(argv)
 

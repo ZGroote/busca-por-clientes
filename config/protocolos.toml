@@ -914,3 +914,55 @@ sinais = [
     "jsonld:@type=Store",
 ]
 hipotese = "Se os dados estruturados não forem localizados, vale verificar se horário e localização estão disponíveis de forma clara no site."
+
+[segmentos.industria]
+canais = ["site", "linkedin", "whatsapp", "google_business", "portal_b2b", "instagram"]
+
+[[segmentos.industria.funcionalidades]]
+id = "catalogo"
+sinais = [
+    "href:/produtos",
+    "href:/catalogo",
+    "href:/linhas",
+    "href:/solucoes",
+    "href:/especificacoes",
+    "href:/ficha-tecnica",
+    "href:/datasheet",
+    "pdf:catalogo",
+]
+hipotese = "Se não houver catálogo técnico navegável, vale verificar se o comprador precisa pedir a ficha de cada produto por contato."
+
+[[segmentos.industria.funcionalidades]]
+id = "orcamento_online"
+sinais = [
+    "campo_form:cnpj",
+    "campo_form:cotacao",
+    "campo_form:orcamento",
+    "campo_form:quantidade",
+    "campo_form:especificacao",
+    "campo_input:file",
+]
+hipotese = "Se não houver formulário de cotação, vale verificar como pedidos de orçamento entre empresas são recebidos e registrados."
+
+[[segmentos.industria.funcionalidades]]
+id = "representantes_b2b"
+sinais = [
+    "href:representante",
+    "href:distribuidor",
+    "href:/b2b",
+    "href:/portal",
+    "href:area-do-cliente",
+    "dominio:meuspedidos.com.br",
+    "dominio:mercos.com",
+]
+hipotese = "Se não houver área ou indicação para representantes e clientes B2B, vale verificar se pedidos recorrentes dependem de atendimento manual."
+
+[[segmentos.industria.funcionalidades]]
+id = "contato"
+sinais = [
+    "comum:whatsapp",
+    "href:linkedin.com/company/",
+    "jsonld:@type=Organization",
+    "jsonld:@type=Corporation",
+]
+hipotese = "Se o canal comercial não estiver visível, vale verificar se um comprador consegue identificar com quem falar."

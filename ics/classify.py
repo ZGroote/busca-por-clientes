@@ -57,6 +57,10 @@ def load_rules(path=DEFAULT_RULES):
             not isinstance(name, str) or name not in segments for name in ties
         ):
             raise ValueError(f"desempate inválido para CNAE {code}")
+    divisions = rules.get("divisao", {})
+    if not isinstance(divisions, dict) or any(
+            not re.fullmatch(r"[0-9]{2}", code) or name not in segments for code, name in divisions.items()):
+        raise ValueError("divisao inválida")
     digest = hashlib.sha256(content).hexdigest()
     return {**rules, "sha256": digest, "regra": f"{version}-{digest[:12]}"}
 
@@ -68,6 +72,9 @@ def simplified(text):
 def choose_segment(record, rules, cnae):
     entry = rules["cnae"].get(cnae)
     if entry is None:
+        division = rules.get("divisao", {}).get((cnae or "")[:2])
+        if division:
+            return division, "divisao_cnae"
         return "outros", "cnae_nao_mapeado" if cnae else "cnae_ausente"
     name = simplified(record.get("nome_fantasia"))
     for segment, terms in entry.get("por_nome", {}).items():
@@ -240,7 +247,7 @@ def run(conn, regras, data=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--env", choices=("dev",), required=True)
+    parser.add_argument("--env", choices=("dev", "lab"), required=True)
     parser.add_argument("--data", type=date.fromisoformat)
     parser.add_argument("--relatorio", type=Path)
     args = parser.parse_args(argv)
