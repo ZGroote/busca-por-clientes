@@ -126,3 +126,15 @@ Presença: 0 sumiços em todos os pares, **exceto 2024-09→2024-10 (5.353)**, t
 - 2024-10: publicação defeituosa da Receita (ver abaixo); os 47 min do mês não aparecem porque a retomada saiu do cache. Fica para o replay no DEV UTF8 como `parcial`.
 - Interrupções do bloco: instabilidade da Receita (00:00–01:30) e as linhas repetidas de 2024-10.
 - Faltam 23 meses (2025-01..2026-11), ~18 h no ritmo atual. Bloco 3 (2025-01..2025-10) iniciado em seguida.
+
+## B4 parado a pedido do operador (2026-12-04, 09:42)
+
+Encerrado logo depois de publicar **2025-01** (relatório `publicado`: 105.009 estabelecimentos de São Carlos, 43.252 ativos, 14.739 observações novas, 0 linhas repetidas); nenhum processo `b4_run` restante. 2025-02 não registrou nenhuma linha no log. O `rc=127` do lançador é o encerramento forçado. 0 bloqueios.
+
+Retomar do cache (Git Bash), restante do bloco 3:
+
+```bash
+cd /c/ics/run && PYTHONUTF8=1 "/c/Users/respawn/Desktop/BUSCA POR CLIENTES/.venv/Scripts/python.exe" -B -u /c/ics/run/b4_run.py --env dev --desde 2025-02 --ate 2025-10 --arquivar-originais >> /c/ics/state/import/dev/b4.out 2>> /c/ics/state/import/dev/b4.err
+```
+
+Depois: 2025-11..2026-08 e 2026-09..2026-11. Pendente: presença do bloco 3, `rpd` +100 (não alterado; segue 600) e, após publicar 2026-11, `remover_recortes_antigos.py 2026-11` (simulação primeiro).
