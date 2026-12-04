@@ -1,0 +1,11 @@
+# F0-13 — Firecrawl como fonte de busca e de renderização (executor: Pesquisador Codex; dono: Gerente Claude)
+O operador sugeriu https://github.com/firecrawl/firecrawl. Pelo README (lido pelo Maestro em 2026-12-04): **Keyless** dá 1.000 créditos/mês sem chave nem cadastro, incluindo **search**; o **Local** (Rust, `cargo install firecrawl-local`) faz scrape/crawl/map na máquina e renderiza JavaScript com o Chrome local; por padrão, uma página que não carrega localmente é buscada na nuvem; licença AGPL-3.0; "by default respects robots.txt".
+Entregável: `docs/research/firecrawl.md`. Cada afirmação com link, trecho e data. Marque o que foi **testado** e o que foi só **lido**. **Não instale nada e não faça nenhuma chamada à API.**
+## Responder
+1. **Termos do Keyless/Cloud:** uso comercial permitido? Podemos **armazenar** os resultados da busca? O que fazem com as consultas (retenção, treino)? Precisa de aceite de termos sem conta? Há limite por IP? Por quanto tempo vale o plano sem cadastro?
+2. **Custo em créditos:** quanto custa uma busca (e com o conteúdo das páginas)? Quantas buscas cabem nos 1.000 créditos, considerando 300 empresas × 1 a 2 consultas?
+3. **Origem dos resultados da busca:** de onde eles vêm (índice próprio, API licenciada, raspagem de buscador)? Se não estiver documentado, registre **não verificado**. Isso decide se o uso fere a regra 2/3 por tabela.
+4. **Local:** como desligar o fallback para a nuvem; como ele trata robots.txt, limite por host e redirecionamentos; se dá para apontá-lo para o nosso transporte com proteção SSRF ou se o Chrome busca recursos por conta própria; o que exige instalar (Rust, Chrome).
+5. **AGPL:** usar localmente como ferramenta, sem distribuir, nos obriga a algo?
+6. **Veredito:** (a) busca Keyless no piloto: usar / usar com limite / não usar / não verificado; (b) Local para páginas com JavaScript: avaliar depois do piloto, se a fração de `JavaScriptRequired` justificar.
+Restrições já decididas, se for usar: só o **nome fantasia + "São Carlos"**, nunca razão social de MEI ou de pessoa natural (ADR-008); fonte nova `firecrawl_search` com rpd baixo; resultados entram como `site_candidato` de origem própria, para medir a contribuição marginal dela no piloto.
