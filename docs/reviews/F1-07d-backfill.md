@@ -60,3 +60,37 @@ Resultado: o relançamento das 01:30 baixou `Estabelecimentos0` de 2024-05 intei
 ## Anomalia da fonte em 2024-10 (2026-12-04)
 
 O `Estabelecimentos3.zip` oficial veio com 6.298.367 linhas (os demais, 4.753.435) e repete 7.647 linhas do `Estabelecimentos4.zip` do recorte, idênticas coluna a coluna. A carga falhou ("Conteúdo divergente para a mesma chave no lote 30": o hash de evidência difere por arquivo). Nada publicado; execução marcada `falhou`. 2024-09 não tem repetição. Correção proposta (aguarda commit): linha idêntica conta uma vez e é registrada em `linhas_repetidas_identicas`; mesma chave com conteúdo diferente continua falhando.
+
+### Patch na cópia congelada do B4 (2026-12-04, OK do Maestro)
+
+Só o trecho `establishment_rows` do commit `c6583cd`; versão mantida `cnpj-v4` (só descarta duplicata idêntica, nenhum fato gravado muda). v5 fica para o replay no DEV UTF8.
+
+`C:\icsun4-v4\ics\importers\cnpj.py`
+- sha256 antes: `b30641f5b8b8c7d10b48e9e0f4a8d4e858e10acdc1ac7c8a147edcae4bf4a869`
+- sha256 depois: `ced3a1b9eda36d1cd8414cd57fbe5621fd6d1ea9a6f68a2b21d223242c063600`
+
+```diff
+@@ -1048,9 +1048,20 @@
+         (SOURCE, reference, LAYOUT, manifest_hash, run_id),
+     ).fetchone()
+     def establishment_rows():
++        # A Receita já publicou arquivos sobrepostos (2024-10: Estabelecimentos3 repete linhas do 4).
++        # Linha idêntica conta uma vez e fica no relatório; mesma chave com conteúdo diferente segue falhando.
++        seen = {}
++        report["linhas_repetidas_identicas"] = 0
+         for name in ESTAB:
+             path, meta = selected[name]
+             for row in recorte_rows(path, replay_name=name, email_policy=email_policy):
++                key, content = "".join(row[:3]), hashlib.blake2b("\x1f".join(row).encode("utf-8"), digest_size=16).digest()
++                if seen.get(key) == content:
++                    report["linhas_repetidas_identicas"] += 1
++                    continue
++                if key in seen:
++                    raise ImportErrorCNPJ(f"CNPJ repetido com conteúdo divergente em {name}")
++                seen[key] = content
+                 yield row, meta["recorte_sha256"]
+ 
+     rows = establishment_rows()
+```
+
+Relançado `--desde 2024-10 --ate 2024-12` a partir do cache.
