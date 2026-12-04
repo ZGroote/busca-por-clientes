@@ -1053,9 +1053,20 @@ def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash
         (SOURCE, reference, LAYOUT, manifest_hash, run_id),
     ).fetchone()
     def establishment_rows():
+        # A Receita já publicou arquivos sobrepostos (2024-10: Estabelecimentos3 repete linhas do 4).
+        # Linha idêntica conta uma vez e fica no relatório; mesma chave com conteúdo diferente segue falhando.
+        seen = {}
+        report["linhas_repetidas_identicas"] = 0
         for name in ESTAB:
             path, meta = selected[name]
             for row in recorte_rows(path, replay_name=name, email_policy=email_policy):
+                key, content = "".join(row[:3]), hashlib.blake2b("\x1f".join(row).encode("utf-8"), digest_size=16).digest()
+                if seen.get(key) == content:
+                    report["linhas_repetidas_identicas"] += 1
+                    continue
+                if key in seen:
+                    raise ImportErrorCNPJ(f"CNPJ repetido com conteúdo divergente em {name}")
+                seen[key] = content
                 yield row, meta["recorte_sha256"]
 
     rows = establishment_rows()

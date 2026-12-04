@@ -1671,3 +1671,15 @@ def test_90_adr010_substituicao_explicita(scenario, monkeypatch, aprovado):
     manifest = [json.loads(data) for group, _, data in storage.writes if group == f"receita/manifesto/{NOV}"][-1]
     item = {entry["nome"]: entry for entry in manifest["arquivos"]}[name]
     assert item["arquivo_origem"] == alt and item["sha256"] == digest and item["url"].endswith(alt)
+
+
+def test_linha_identica_em_dois_arquivos_conta_uma_vez(scenario):
+    app, fetcher, _, _, _, run = scenario
+    files = _month()
+    prior = "D" + NOV_REF.replace(day=NOV_REF.day - 1).strftime("%y%m%d")[1:]
+    files["Estabelecimentos1.zip"] = _zip(f"K3241.K03200Y1.{prior}.ESTABELE", [_establishment()])
+    fetcher.months.update({NOV: files})
+    report = run()
+    assert report["linhas_repetidas_identicas"] == 1
+    assert report["estabelecimentos_sao_carlos"] == 1
+    assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
