@@ -325,6 +325,7 @@ def test_stream_only_publishes_evidence_after_consumption(server, client, clock)
         assert b"".join(stream) == body
         assert stream.sha256 == sha256(body).hexdigest()
         assert stream.size == len(body)
+        assert stream.expected_size == len(body)
         assert stream.mode == "direct"
     assert stream_evidence(fetcher) == [("test", url, stream.sha256, len(body))]
     assert not evidence

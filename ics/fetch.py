@@ -62,6 +62,7 @@ class StreamResponse:
 
     sha256 = None
     size = None
+    expected_size = None
     mode = "direct"
 
     def __iter__(self):
@@ -478,6 +479,7 @@ class Fetcher:
                         validator = _validator(reply.headers)
                     total = size
                     response.status, response.headers = reply.code, reply.headers
+                    response.expected_size = size
                     try:
                         for chunk in chain((first,) if first else (), blocks):
                             if offset + len(chunk) > total:

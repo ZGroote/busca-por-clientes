@@ -1,5 +1,8 @@
 from datetime import date, datetime, timezone
+from hashlib import md5, sha256
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 import uuid
 
 import osmium
@@ -9,6 +12,7 @@ from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 import ics.osm_sites as module
+from ics.fetch import FetchError, Fetcher
 from ics.osm_sites import extract_pois, match_candidate, normalize_site_url
 
 pytest_plugins = ["test_schema_temporal"]
@@ -102,6 +106,106 @@ def test_stage_only_stores_clip_without_opening_postgres(monkeypatch):
                          polygon_wkts=["POLYGON ((-48 -23, -47.5 -23, -47.5 -21, -48 -21, -48 -23))"])
     assert report["staged_only"] and report["features"] == 1
     assert len(storage.objects) == 2 and all(obj[2] for obj in storage.objects)
+
+
+def test_stage_only_never_stores_before_full_pyosmium_read(monkeypatch):
+    def corrupt_download(_fetcher, _url, path):
+        path.write_bytes(b"truncated PBF")
+        return sha256(b"truncated PBF").hexdigest(), len(b"truncated PBF")
+
+    def failed_read(*_args):
+        raise RuntimeError("PBF truncado")
+
+    class Storage:
+        def put(self, *_args, **_kwargs):
+            pytest.fail("StorageManager não deve receber PBF antes da leitura completa")
+
+    monkeypatch.setattr(module, "download_pbf", corrupt_download)
+    monkeypatch.setattr(module, "_read_osm_records", failed_read)
+    with pytest.raises(RuntimeError):
+        module.main(["--stage-only"], fetcher=object(), storage=Storage(), polygon_wkts=[
+            "POLYGON ((-48 -23, -47.5 -23, -47.5 -21, -48 -21, -48 -23))",
+        ])
+
+
+@pytest.fixture
+def geofabrik_server(tmp_path):
+    payload = b"synthetic-pbf-body"
+    requests = []
+    behavior = {"truncate": False, "bad_md5": False}
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            if self.path.endswith(".md5"):
+                digest = "0" * 32 if behavior["bad_md5"] else md5(payload).hexdigest()
+                body = f"{digest}  sudeste.osm.pbf\n".encode("ascii")
+            else:
+                body = payload
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body) + (10 if behavior["truncate"] and not self.path.endswith(".md5") else 0)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.wfile.flush()
+            if behavior["truncate"] and not self.path.endswith(".md5"):
+                self.close_connection = True
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, args=(0.01,))
+    thread.start()
+    config = tmp_path / "sources.toml"
+    config.write_text(
+        '[sources.osm_geofabrik]\nenabled = true\nallowed_hosts = ["127.0.0.1"]\n'
+        'rpm = 2\nrph = 2\nrpd = 2\nmin_interval_s = 0\ntimeout_s = 2\n'
+        'max_retries = 0\nuser_agent = "ics-test"\n',
+        encoding="utf-8",
+    )
+    try:
+        yield Fetcher(config, tmp_path / "fetch.sqlite3"), f"http://127.0.0.1:{server.server_port}/sudeste.osm.pbf", behavior, requests
+    finally:
+        server.shutdown()
+        thread.join()
+
+
+def test_download_pbf_discards_partial_file_when_local_server_cuts_stream(tmp_path, geofabrik_server):
+    fetcher, url, behavior, requests = geofabrik_server
+    behavior["truncate"] = True
+    target = tmp_path / "sudeste.osm.pbf"
+
+    with pytest.raises(FetchError):
+        module.download_pbf(fetcher, url, target)
+
+    assert requests == ["/sudeste.osm.pbf"]
+    assert not target.exists()
+    assert not target.with_name(target.name + ".part").exists()
+
+
+def test_download_pbf_checks_md5_before_atomic_promotion(tmp_path, geofabrik_server):
+    fetcher, url, behavior, requests = geofabrik_server
+    target = tmp_path / "sudeste.osm.pbf"
+
+    digest, size = module.download_pbf(fetcher, url, target)
+
+    assert requests == ["/sudeste.osm.pbf", "/sudeste.osm.pbf.md5"]
+    assert target.read_bytes() == b"synthetic-pbf-body"
+    assert not target.with_name(target.name + ".part").exists()
+    assert digest == sha256(target.read_bytes()).hexdigest()
+    assert size == target.stat().st_size
+
+
+def test_download_pbf_rejects_published_md5_mismatch(tmp_path, geofabrik_server):
+    fetcher, url, behavior, _ = geofabrik_server
+    behavior["bad_md5"] = True
+    target = tmp_path / "sudeste.osm.pbf"
+
+    with pytest.raises(RuntimeError, match="MD5"):
+        module.download_pbf(fetcher, url, target)
+
+    assert not target.exists()
+    assert not target.with_name(target.name + ".part").exists()
 
 
 def test_postgres_integration_as_app_publishes_probable_candidate(cluster, tmp_path):

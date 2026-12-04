@@ -53,9 +53,10 @@ user_agent = "ICS/0.0.1"
 [sources.osm_geofabrik]
 enabled = true
 allowed_hosts = ["download.geofabrik.de"]
-rpm = 1
-rph = 1
-rpd = 1
+# Ciclo autorizado: 1 PBF + 1 .md5; limite 2 requisições por janela só nesta fonte.
+rpm = 2
+rph = 2
+rpd = 2
 min_interval_s = 60
 timeout_s = 120
 max_retries = 0

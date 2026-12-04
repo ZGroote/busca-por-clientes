@@ -518,19 +518,39 @@ def store_and_import(records, *, digest, source_bytes, run_date, source_url, bbo
 
 def download_pbf(fetcher: Fetcher, url: str, path: Path, *, manual_exception_id=None):
     size = 0
+    part_path = path.with_name(path.name + ".part")
+    md5 = hashlib.md5(usedforsecurity=False)
     stream_context = (fetcher.fetch_stream("osm_geofabrik", url, manual_exception_id=manual_exception_id)
                       if manual_exception_id is not None else fetcher.fetch_stream("osm_geofabrik", url))
-    with stream_context as stream, path.open("wb") as output:
-        for chunk in stream:
-            size += len(chunk)
-            if size > MAX_PBF_BYTES:
-                raise ValueError(f"PBF excedeu limite de {MAX_PBF_BYTES} bytes")
-            output.write(chunk)
-        output.flush()
-        os.fsync(output.fileno())
-        if stream.size != size or not stream.sha256:
-            raise RuntimeError("Streaming incompleto ou sem SHA-256")
-        return stream.sha256, size
+    try:
+        with stream_context as stream, part_path.open("wb") as output:
+            for chunk in stream:
+                size += len(chunk)
+                if size > MAX_PBF_BYTES:
+                    raise ValueError(f"PBF excedeu limite de {MAX_PBF_BYTES} bytes")
+                md5.update(chunk)
+                output.write(chunk)
+            output.flush()
+            os.fsync(output.fileno())
+            if stream.size != size or stream.expected_size != size or not stream.sha256:
+                raise RuntimeError("Tamanho do PBF diverge do Content-Length ou SHA-256 ausente")
+            digest = stream.sha256
+
+        checksum = bytearray()
+        with fetcher.fetch_stream("osm_geofabrik", url + ".md5") as stream:
+            for chunk in stream:
+                checksum.extend(chunk)
+                if len(checksum) > 1024:
+                    raise RuntimeError("Arquivo .md5 da Geofabrik excede 1 KiB")
+            if stream.size != len(checksum) or stream.expected_size != len(checksum):
+                raise RuntimeError("Arquivo .md5 incompleto")
+        match = re.fullmatch(rb"\s*([0-9a-fA-F]{32})(?:[ \t]+\*?[^\r\n]+)?\s*", checksum)
+        if not match or match.group(1).decode("ascii").lower() != md5.hexdigest():
+            raise RuntimeError("MD5 do PBF diverge do checksum publicado pela Geofabrik")
+        os.replace(part_path, path)
+        return digest, size
+    finally:
+        part_path.unlink(missing_ok=True)
 
 
 def main(argv=None, *, fetcher=None, storage=None, conn=None, polygon_wkts=None,
