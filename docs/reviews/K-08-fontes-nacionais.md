@@ -16,3 +16,14 @@ MCMV-Subsidiado (campos, limites da situação), exclusão do FGTS analítico po
 ## v2: devolvida (dois erros)
 1. **198,14 GB não é o arquivo do CNO.** É a tabela de um espelho de terceiro (Base dos Dados); a causa do tamanho não foi verificada. A conclusão "inadequado para o piloto" não decorre disso. A fonte oficial é um ZIP/CSV publicado pela Receita: conferir em [Dados Públicos CNO](https://receita.economia.gov.br/orientacao/tributaria/cadastros/cadastros-nacional-de-obras-cno/dados-publicos-cno), no [conjunto em dados.gov.br](https://dados.gov.br/dataset/cadastro-nacional-de-obras-cno) e no [repositório da RFB](https://www.gov.br/receitafederal/dados) (achados em busca de 2026-12-04, **não abertos** por mim). Registrar URL direta e tamanho do arquivo oficial, ou "não localizado"; retirar a conclusão baseada no espelho.
 2. **Citação errada:** o layout oficial (3 páginas, aberto) tem `CNO.CSV`, `CNO_CNAES.CSV` e `CNO_VINCULOS.CSV`. **Não há `CNO_AREAS.CSV` nem destinação** nele. Citar a fonte real desse arquivo ou retirar a afirmação.
+
+## v3: aceita
+Os dois erros foram corrigidos. Conferido por mim: campos do CNO (layout aberto) e texto do Decreto 8.777 (lido). **Não conferido:** MCMV, CVM, ONR e termos dos portais (aceitos como lidos pelo pesquisador).
+
+**Em aberto:** URL, tamanho, frequência e data do arquivo oficial do CNO: não localizados.
+
+**Cuidados se o CNO for usado:**
+- Entrar só com responsável pessoa jurídica (NI de 14 dígitos); descartar as linhas sem NI. Em obra de pessoa física, endereço e nome da obra podem identificá-la.
+- Mesmo em pessoa jurídica, MEI e empresário individual seguem fora da base de contato, e o nome da obra precisa de filtro de nome de pessoa.
+- `ATIVA` é situação cadastral: não vira "em execução" sozinha. Na ADR-013, tratar como sinal datado; `PARALISADA` e `ENCERRADA` também.
+- Sem campo de destinação no layout: separar empreendimento imobiliário de outra obra depende de qualificação, CNAE e área.
