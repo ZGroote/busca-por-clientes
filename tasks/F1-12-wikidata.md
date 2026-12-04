@@ -13,3 +13,11 @@ Fixtures de resposta SPARQL inventadas (sem rede): CNPJ válido e inválido, ite
 ## Execução real
 Uma consulta real para medir quantos itens existem; reportar as contagens (itens, com CNPJ, com site, casados por CNPJ). A carga no DEV só depois do B4. Sem commit.
 Ao terminar: `maestri ask "Gerente Claude" "<resumo + caminho>"`, com tempo e tokens.
+
+## Revisão (Maestro, 2026-12-03) — substitui a coleta automática
+O passo 0 mostrou que a política de User-Agent da Wikimedia exige contato verificável; não enviamos dado do operador. A F1-12 passa a ser **só importação de arquivo**: nenhuma requisição, nenhuma fonte `wikidata` em `config/sources.toml`.
+- Consultas em `scripts/piloto/wikidata/*.rq`: (1) itens com P131* até o município de P1585 `"3548906"` que tenham P856 ou P6204; (2) itens do Brasil com P6204 **e** P856, para redes com matriz fora; se a 2 puder passar do limite de 60 s do WDQS, divida por faixa de CNPJ. Mesmos campos pedidos acima.
+- `scripts/piloto/wikidata/LEIAME.md`, 5 linhas para o operador: abrir query.wikidata.org, colar, Executar, Baixar → JSON, salvar em `C:\ics\run\wikidata\`.
+- O importador lê esses JSONs; evidência = sha256 e data do arquivo; origem `wikidata_manual`. Normalização, casamento e saída como acima.
+- Testes com JSON inventado (formato de download do WDQS). Sem execução real, sem consultar banco real, sem commit.
+- Passo 0 continua: citar a licença CC0 com link e data (só leitura).
