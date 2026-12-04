@@ -28,3 +28,24 @@ Troca para `cnpj-v4` (F1-07e + emenda 1) após a publicação de 2023-07 (15:10)
 Reinício em 2026-12-03 13:39:47 (ADR-010 revista, pedido do operador): `rpd` 120 → 600; `rpm=1`, `rph=30` e 60 s mantidos. Roda de cópia congelada do `HEAD` (`cnpj-v3`) em `C:\ics\run\b4-v3`, porque a árvore já tinha o `cnpj-v4` não testado. O iniciador `C:\ics\run\b4_run.py` volta a `rpd=120` ao primeiro 429/403/503 (regra testada em configuração temporária). Primeira requisição nova 13:40:48, 0 bloqueios. Retomada: `b4-retomar.txt`.
 
 **Retomada em 2023-08 (2026-12-03 ~16:05), decisão do Maestro (opção A, ADR-010).** Pré-verificação em streaming (`C:\ics\state\import\dev\preflight-2023-08.json`): os dois `-RF` têm zip íntegro, 30 colunas, membro datado de 2023-08-12 e 4.753.435 linhas cada, igual ao mesmo índice em 2023-07 e 2023-09. `cnpj_basico` menor/maior: 00000000–98762883 e 00000000–98819402 (vizinhos: 00000000 até 98764491–99017782). Primeiro/último não discriminam, porque os arquivos não são ordenados; o Maestro aprovou usar menor/maior. `sha256` aprovados `6e05a9aa…a55b` (E6) e `deab45e1…d508` (E7). Originais defeituosos (963.582 e 3.489.176 linhas antes do truncamento, `f355789f…`, `98db5b58…`) arquivados no COLD, sem alimentar o banco. A substituição está presa ao mês, ao nome e ao `sha256`; teste `test_90_adr010` (55 passed no repositório). Presença conferida após publicar 08 e 09: 0 sumiços em todos os pares; aparecimentos 05→06 546, 06→07 600, 07→08 772, 08→09 554. Nada anormal; B4 segue, 0 bloqueios.
+
+## Relatório do bloco 1 (2023-05..2024-02), concluído 2026-12-03 21:44
+| Mês | São Carlos | Ativos | Observações novas | Apareceram | Min |
+|---|---|---|---|---|---|
+| 2023-05 | 93.086 | 41.505 | 1.382.424 | — | 47 |
+| 2023-06 | 93.593 | 41.772 | 10.506 | 546 | 40 |
+| 2023-07 | 94.161 | 42.116 | 11.276 | 600 | 51 |
+| 2023-08 | 94.891 | 42.512 | 109.545 | 772 | 43 |
+| 2023-09 | 95.406 | 42.798 | 11.169 | 554 | 47 |
+| 2023-10 | 96.140 | 43.258 | 15.177 | 766 | 52 |
+| 2023-11 | 96.666 | 43.519 | 11.410 | 565 | 50 |
+| 2023-12 | 97.051 | 41.065 | 23.608 | 417 | 50 |
+| 2024-01 | 97.523 | 41.340 | 21.747 | 505 | 46 |
+| 2024-02 | 98.199 | 41.800 | 14.979 | 705 | 52 |
+
+0 sumiços em todos os pares de meses; 0 bloqueios (403/429/503); 0 envios pendentes; `empresas_ausentes` 0. Banco 1.314 MB, 2.130.784 observações, 194.638 entidades.
+- 2023-08 tem mais observações novas por ser o primeiro mês `cnpj-v4` (atributo novo `dominio_email`); inferência, não conferida por atributo.
+- 2023-12: ativos −2.454. Transições no dado: 2.593 de `02` (ativa) para `04` (inapta) e 278 para `08` (baixada). Causa na Receita não verificada.
+- Execuções `falhou`: 2 e 11 (retomada de mês), 12 e 14 (`ZipError` de 2023-08), 3 (permissão, CNEFE) e 4 (codificação, classificador), as duas últimas refeitas com sucesso.
+- **Envio ao COLD é o gargalo** (~2,4 MB/s, 20–40 min dos ~50 por mês) e os originais somam ~5,6 GB/mês: ~240 GB nos 43 meses. **Cota do destino não verificada por mim.**
+- Faltam 33 meses, ~28 h no ritmo atual. Bloco 2 (2024-03..2024-12) iniciado em seguida.
