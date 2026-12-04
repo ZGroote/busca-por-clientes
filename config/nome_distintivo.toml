@@ -1,0 +1,14 @@
+palavras_comuns = [
+  "central", "nova", "novo", "brasil", "bom", "boa", "real", "top", "mais", "master",
+  "prime", "express", "center", "mega", "super", "ouro", "sol", "lider", "arte", "vida",
+]
+# palavras genéricas de ramo (além do nome do segmento, que já sai)
+palavras_de_ramo = [
+  "comercio", "comercial", "servico", "servicos", "industria", "loja", "empresa", "grupo", "escritorio",
+  "produto", "produtos", "contabil", "contabilidade", "imobiliaria", "imoveis", "padaria", "restaurante",
+  "lanchonete", "mercado", "mercearia", "oficina", "clinica", "consultorio", "farmacia", "drogaria",
+  "academia", "salao", "barbearia", "escola", "hotel", "pousada", "posto", "otica", "pet",
+]
+conectivos = ["e", "de", "do", "da", "dos", "das", "em", "no", "na", "nos", "nas", "por", "para"]
+sufixos_societarios = ["ltda", "me", "epp", "eireli", "sa"]
+uf_nomes = { SP = "Sao Paulo" }

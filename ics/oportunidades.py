@@ -2,7 +2,8 @@
 
 Entrada: linhas já filtradas de ``estado_em`` com ``observation_id``, ``atributo``,
 ``valor`` e ``estado``. Para usar uma ausência, ``site_funcionalidades.valor``
-precisa declarar ``paginas_prioritarias_lidas = true``. Não consulta dados nem persiste.
+precisa declarar ``cobertura_ampliada`` e o estado da funcionalidade precisa ser
+``nao_detectada``. Não consulta dados nem persiste.
 """
 
 from __future__ import annotations
@@ -10,6 +11,7 @@ from __future__ import annotations
 import tomllib
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_RULES = ROOT / "config" / "oportunidades.toml"
@@ -29,7 +31,10 @@ def _read_toml(path):
 
 def carregar_regras(path=DEFAULT_RULES, protocols_path=DEFAULT_PROTOCOLS):
     config = _read_toml(path)
-    protocols = _read_toml(protocols_path).get("segmentos", {})
+    protocol_config = _read_toml(protocols_path)
+    protocols = dict(protocol_config.get("segmentos", {}))
+    if isinstance(protocol_config.get("generico"), dict):
+        protocols["generico"] = protocol_config["generico"]
     rules = config.get("regras")
     weights = config.get("pesos", {})
     if not isinstance(rules, list) or not rules:
@@ -49,6 +54,8 @@ def carregar_regras(path=DEFAULT_RULES, protocols_path=DEFAULT_PROTOCOLS):
             raise ValueError(f"complexidade inválida na regra {rule['id']}")
         if not isinstance(rule["requer_validacao_humana"], bool):
             raise ValueError(f"validação humana deve ser bool em {rule['id']}")
+        if rule.get("confianca") is not None and rule["confianca"] not in weights["confianca"]:
+            raise ValueError(f"confiança inválida na regra {rule['id']}")
         if rule["status"] == "observavel":
             condition = rule["condicao"]
             if (not isinstance(condition, dict)
@@ -57,13 +64,20 @@ def carregar_regras(path=DEFAULT_RULES, protocols_path=DEFAULT_PROTOCOLS):
                     or condition.get("paginas_prioritarias_lidas") is not True
                     or not isinstance(condition.get("funcionalidades_ausentes"), list)
                     or not condition["funcionalidades_ausentes"]
-                    or not isinstance(condition.get("tecnologias_presentes", []), list)):
+                    or not isinstance(condition.get("tecnologias_presentes", []), list)
+                    or condition.get("site_esquema") not in (None, "http", "https")):
                 raise ValueError(f"condição incompleta em {rule['id']}")
             for segment in rule["segmentos"]:
                 feature_ids = {item["id"] for item in protocols.get(segment, {}).get("funcionalidades", [])}
                 if not set(condition["funcionalidades_ausentes"]) <= feature_ids:
                     raise ValueError(f"funcionalidade não existe no protocolo de {segment}: {rule['id']}")
     return config
+
+
+def _rule_applies(rule, segment, protocols):
+    return segment in rule["segmentos"] or (
+        bool(segment) and segment not in protocols and "generico" in rule["segmentos"]
+    )
 
 
 def _canonical_features(features, aliases):
@@ -73,10 +87,7 @@ def _canonical_features(features, aliases):
 
 
 def _pages_read(value):
-    if value is True:
-        return True
-    return (isinstance(value, dict) and value.get("completa") is True
-            and isinstance(value.get("urls_lidas"), list) and bool(value["urls_lidas"]))
+    return isinstance(value, dict) and value.get("cobertura") == "cobertura_ampliada"
 
 
 def _scalar(value):
@@ -139,6 +150,11 @@ def _value(row):
     return row.get("valor") if isinstance(row.get("valor"), dict) else {}
 
 
+def _feature_states(value):
+    states = value.get("estados_funcionalidade", {})
+    return states if isinstance(states, dict) else {}
+
+
 def _technologies(rows):
     found = defaultdict(list)
     for row in rows:
@@ -162,8 +178,13 @@ def _verified_candidate(rows, condition, aliases):
     required_features = set(condition["funcionalidades_ausentes"])
     full_reads = [row for row in by_attribute["site_funcionalidades"]
                   if _pages_read(_value(row).get("paginas_prioritarias_lidas")) is condition["paginas_prioritarias_lidas"]
+                  and (not condition.get("site_esquema") or
+                       urlsplit(_value(row).get("url_resposta", "")).scheme == condition["site_esquema"])
                   and required_features <= _canonical_features(
-                      _value(row).get("funcionalidades_procuradas", []), aliases)]
+                      _value(row).get("funcionalidades_procuradas", []), aliases)
+                  and required_features <= _canonical_features(
+                      [feature for feature, state in _feature_states(_value(row)).items()
+                       if state == "nao_detectada"], aliases)]
     if not availability or not ownership or not full_reads:
         return None
     return by_attribute, availability, ownership, full_reads
@@ -176,6 +197,8 @@ def _features(rows, aliases):
         features = value.get("funcionalidades", [])
         if isinstance(features, list):
             present.update(_canonical_features(features, aliases))
+        present.update(_canonical_features([feature for feature, state in _feature_states(value).items()
+                                            if state == "detectada"], aliases))
     return present
 
 
@@ -215,8 +238,11 @@ def avaliar_oportunidades(observacoes, *, entity_id=None, rules_path=DEFAULT_RUL
     segment_row = segments[-1] if segments else None
     segment = _scalar(segment_row["valor"]) if segment_row else None
     rules = config["regras"]
+    protocol_config = _read_toml(protocols_path)
+    protocol_segments = protocol_config.get("segmentos", {})
     unobservable = [{"regra_id": rule["id"], "estado": "nao_observavel_ainda"}
-                   for rule in rules if rule["status"] == "nao_observavel_ainda" and segment in rule["segmentos"]]
+                   for rule in rules if rule["status"] == "nao_observavel_ainda"
+                   and _rule_applies(rule, segment, protocol_segments)]
     if not candidates:
         return {"entity_id": entity_id, "estado": "nao_verificado" if email_domain_hints else "nao_localizado",
                 "prioridade_investigacao": "manual", "oportunidades": [], "nao_observaveis": unobservable}
@@ -232,17 +258,20 @@ def avaliar_oportunidades(observacoes, *, entity_id=None, rules_path=DEFAULT_RUL
 
     # Every known candidate must be checked before absence across the establishment can be asserted.
     opportunities = []
-    applicable_rules = [rule for rule in rules
-                        if rule["status"] == "observavel" and segment in rule["segmentos"]]
-    if any(any(_verified_candidate(groups.get(url, []), rule["condicao"], aliases) is None for url in candidates)
-           for rule in applicable_rules):
-        return {"entity_id": entity_id, "estado": "nao_verificado", "oportunidades": [],
-                "nao_observaveis": unobservable}
+    if segment in protocol_segments:
+        applicable_rules = [rule for rule in rules
+                            if rule["status"] == "observavel" and _rule_applies(rule, segment, protocol_segments)]
+        if any(any(_verified_candidate(groups.get(url, []), rule["condicao"], aliases) is None
+                   for url in candidates) for rule in applicable_rules):
+            return {"entity_id": entity_id, "estado": "nao_verificado", "oportunidades": [],
+                    "nao_observaveis": unobservable}
     for rule in rules:
-        if rule["status"] != "observavel" or segment not in rule["segmentos"]:
+        if rule["status"] != "observavel" or not _rule_applies(rule, segment, protocol_segments):
             continue
         condition = rule["condicao"]
         checked = {url: _verified_candidate(groups.get(url, []), condition, aliases) for url in candidates}
+        if any(checked[url] is None for url in candidates):
+            continue
         if any(_features(checked[url][0]["site_funcionalidades"], aliases)
                .intersection(condition["funcionalidades_ausentes"]) for url in candidates):
             continue
@@ -267,6 +296,7 @@ def avaliar_oportunidades(observacoes, *, entity_id=None, rules_path=DEFAULT_RUL
                     continue
                 confidence = _confidence(confidence_rows, full_reads, config,
                                          technology_states=[item["estado"] for item in tech_detections])
+                confidence = rule.get("confianca", confidence)
                 if confidence is None:
                     continue
                 evidence = _refs(confidence_rows)

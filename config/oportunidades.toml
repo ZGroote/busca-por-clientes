@@ -101,3 +101,81 @@ beneficio_potencial = "Não avaliado nesta versão."
 complexidade = "media"
 solucoes_existentes = ["guia de identidade visual", "revisão humana dos canais"]
 requer_validacao_humana = true
+
+[[regras]]
+id = "generico_sem_contato_detectavel"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["contato"] }
+categoria = "canal_digital"
+descricao = "Na página verificada não foi localizado um canal de contato detectável."
+beneficio_potencial = "Uma revisão humana pode confirmar se a informação de contato está pública e atualizada."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana da presença digital"]
+confianca = "baixa"
+requer_validacao_humana = true
+
+[[regras]]
+id = "generico_sem_whatsapp_detectavel"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["whatsapp"] }
+categoria = "canal_digital"
+descricao = "Na página verificada não foi localizado um sinal detectável de WhatsApp."
+beneficio_potencial = "Uma revisão humana pode confirmar se esse canal deve aparecer na presença digital."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana da presença digital"]
+confianca = "baixa"
+requer_validacao_humana = true
+
+[[regras]]
+id = "generico_site_sem_https"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["https"], site_esquema = "http" }
+categoria = "seguranca_web"
+descricao = "O site respondeu por HTTP e não foi localizado HTTPS na resposta verificada."
+beneficio_potencial = "Uma revisão humana pode confirmar a configuração HTTPS do site."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana da configuração do site"]
+confianca = "baixa"
+requer_validacao_humana = true
+
+[[regras]]
+id = "generico_site_sem_viewport_mobile"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["site_mobile"] }
+categoria = "acessibilidade_web"
+descricao = "Não foi localizado o sinal viewport de adaptação a telas móveis no HTML verificado."
+beneficio_potencial = "Uma revisão humana pode confirmar como a página se apresenta em dispositivos móveis."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana da apresentação móvel"]
+confianca = "baixa"
+requer_validacao_humana = true
+
+[[regras]]
+id = "generico_site_sem_redes_sociais"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["redes_sociais"] }
+categoria = "canal_digital"
+descricao = "Não foi localizado um link detectável para redes sociais no HTML verificado."
+beneficio_potencial = "Uma revisão humana pode confirmar se há perfis públicos que devam ser relacionados."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana dos canais públicos"]
+confianca = "baixa"
+requer_validacao_humana = true
+
+[[regras]]
+id = "generico_site_sem_google_business"
+status = "observavel"
+segmentos = ["generico"]
+condicao = { site_disponibilidade = ["confirmado"], site_titularidade = ["confirmado", "provavel"], paginas_prioritarias_lidas = true, funcionalidades_ausentes = ["google_business"] }
+categoria = "presenca_local"
+descricao = "Não foi localizado um link detectável para Google Business no HTML verificado."
+beneficio_potencial = "Uma revisão humana pode confirmar se existe uma ficha pública que deva ser vinculada."
+complexidade = "baixa"
+solucoes_existentes = ["revisão humana dos canais públicos"]
+confianca = "baixa"
+requer_validacao_humana = true

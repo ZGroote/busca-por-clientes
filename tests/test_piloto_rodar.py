@@ -28,6 +28,46 @@ def test_candidates_accept_osm_wikidata_and_skip_shared_email():
         ["https://osm.example/", "https://wd.example/"], ["loja.example"])
 
 
+def test_entity_facts_keep_legal_name_and_normalized_address_inputs():
+    rows = [
+        {"atributo": "nome_fantasia", "valor": "Inove"},
+        {"atributo": "razao_social", "valor": "Inove Engenharia Ltda"},
+        {"atributo": "endereco", "valor": {"tipo_logradouro": "AV", "logradouro": "Tal",
+            "numero": "2700", "complemento": "Sala 03", "cep": "13560000", "municipio": "7079", "uf": "SP"}},
+    ]
+    facts = rodar._entity_facts(rows, {"segmento": "industria"})
+    assert facts == {"name": "Inove", "legal_name": "Inove Engenharia Ltda", "cep": "13560000",
+                     "number": "2700", "street": "AV Tal", "complement": "Sala 03",
+                     "city": "São Carlos", "uf": "SP", "segment": "industria"}
+
+
+def test_rows_fetch_company_legal_name_from_related_entity():
+    class Result:
+        def __init__(self, rows):
+            self.rows = rows
+        def fetchone(self):
+            return self.rows[0] if self.rows else None
+        def fetchall(self):
+            return self.rows
+
+    class Connection:
+        def __init__(self):
+            self.calls = []
+        def execute(self, query, args):
+            self.calls.append((query, args))
+            if "FROM public.entity" in query:
+                return Result([{"id": 3}])
+            if args[0] == 3:
+                return Result([{"entity_id": 3, "atributo": "rel_pessoa_juridica",
+                                "valor": {"entity_id": 9}}])
+            return Result([{"entity_id": 9, "atributo": "razao_social", "valor": "Inove Engenharia"}])
+
+    conn = Connection()
+    _, rows = rodar._rows(conn, "CNPJ-FICTICIO")
+    assert any(row["atributo"] == "razao_social" and row["valor"] == "Inove Engenharia" for row in rows)
+    assert conn.calls[-1][1] == (9, ["razao_social"])
+
+
 def test_limit_does_not_change_resume_identity(tmp_path, monkeypatch):
     sample = tmp_path / "sample.csv"
     sample.write_text("id,segmento\n123,mercado\n456,mercado\n", encoding="utf-8")
@@ -127,7 +167,7 @@ def test_end_to_end_disposable_postgres_resume_and_dry_mode(pilot_db, tmp_path, 
     _seed_entity(app, blocked_id, blocked_url)
 
     requests = []
-    html = ("<p>Mercado São Carlos</p><p>CNPJ/MF 11.222.333/0001-81</p>"
+    html = ("<a href='/contato'>Contato</a><p>Mercado São Carlos</p><p>CNPJ/MF 11.222.333/0001-81</p>"
             "<p>CEP 13560-000 nº 10</p>").encode()
 
     def transport(url, _address, _timeout, _agent):
@@ -136,15 +176,16 @@ def test_end_to_end_disposable_postgres_resume_and_dry_mode(pilot_db, tmp_path, 
         if url.endswith("/robots.txt"):
             body = b"User-agent: *\nDisallow: /\n" if host.startswith("blocked.") else b"User-agent: *\nDisallow:\n"
             return _Reply(200, {"content-type": "text/plain"}, body)
-        return _Reply(200, {"content-type": "text/html; charset=utf-8"}, html)
+        return _Reply(200, {"content-type": "text/html; charset=utf-8"},
+                      b"<p>Contato sem canal de pedidos</p>" if url.endswith("/contato") else html)
 
     monkeypatch.setattr(site_module, "resolve_public", lambda *_: ["93.184.216.34"])
     config = tmp_path / "sources.toml"
-    config.write_text("[sources.site_estabelecimento]\nenabled=true\nmax_pages=1\nmin_interval_s=0\n", encoding="utf-8")
+    config.write_text("[sources.site_estabelecimento]\nenabled=true\nmax_pages=2\nmin_interval_s=0\n", encoding="utf-8")
     storage = _Storage()
     fetch_state = tmp_path / "fetch.sqlite3"
     verifier = SiteVerifier(state_path=fetch_state, storage=storage, transport=transport,
-                            config_path=config, min_interval_s=0, max_pages=1)
+                            config_path=config, min_interval_s=0, max_pages=2)
     real_configured = rodar._configured
     enabled = {"value": True}
 
@@ -222,4 +263,4 @@ def test_end_to_end_disposable_postgres_resume_and_dry_mode(pilot_db, tmp_path, 
 
 def test_segmento_sem_protocolo_nao_derruba_a_verificacao():
     assert rodar._protocol_segment("restaurantes") == "restaurantes"
-    assert rodar._protocol_segment("laboratorios") is None
+    assert rodar._protocol_segment("laboratorios") == "generico"

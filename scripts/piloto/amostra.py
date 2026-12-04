@@ -126,6 +126,11 @@ def population_from_db(env: str) -> list[dict]:
     return population
 
 
+def exclude_used_ids(population: list[dict], excluded_ids: set[str]) -> tuple[list[dict], int]:
+    selected = [row for row in population if str(row["id"]) not in excluded_ids]
+    return selected, len(population) - len(selected)
+
+
 def write_csv(path: Path, fields, rows) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8-sig", newline="") as output:
@@ -140,16 +145,26 @@ def main(argv=None) -> int:
     parser.add_argument("--seed", type=int, default=SEED)
     parser.add_argument("--saida", type=Path, default=OUTPUT)
     parser.add_argument("--gabarito", type=Path, default=GOLD_INPUT)
+    parser.add_argument("--excluir", type=Path)
     args = parser.parse_args(argv)
     if args.saida.exists() or args.gabarito.exists():
         parser.error("a amostra ja existe: sortear de novo invalidaria a rotulagem; apague a mao se for a intencao")
     population = population_from_db(args.env)
+    excluded_ids = set()
+    if args.excluir:
+        with args.excluir.open(encoding="utf-8-sig", newline="") as source:
+            reader = csv.DictReader(source)
+            if not reader.fieldnames or "id" not in reader.fieldnames:
+                parser.error("CSV de exclusão deve conter a coluna id")
+            excluded_ids = {row["id"] for row in reader if row.get("id")}
+    population, excluded_count = exclude_used_ids(population, excluded_ids)
     sample, subsample = draw(population, args.seed)
     write_csv(args.saida, SAMPLE_FIELDS, sample)
     write_csv(args.gabarito, GOLD_FIELDS, subsample)
     summary = {
         "semente": args.seed, "gerado_em": datetime.now().isoformat(timespec="seconds"),
         "populacao": len(population), "amostra": len(sample), "gabarito": len(subsample),
+        "excluidos": excluded_count,
         "sem_candidato_na_populacao": sum(r["tem_candidato"] == "nao" for r in population),
         "sem_candidato_na_amostra": sum(r["tem_candidato"] == "nao" for r in sample),
         "segmentos_na_amostra": len({r["segmento"] for r in sample}),

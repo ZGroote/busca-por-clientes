@@ -22,6 +22,17 @@ from ics.site_verifier import (SiteBlocked, SiteTimeout, SiteTooLarge, SiteUnava
                                store_site_html, requires_javascript)
 
 
+def _synthetic_cnpj(stem):
+    values = [ord(char) - 48 for char in stem]
+    digits = []
+    for length, weights in ((12, (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2)),
+                            (13, (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))):
+        seq = values if length == 12 else values + digits
+        remainder = sum(number * weight for number, weight in zip(seq[:length], weights)) % 11
+        digits.append(0 if remainder < 2 else 11 - remainder)
+    return stem + "".join(map(str, digits))
+
+
 @pytest.mark.parametrize("address", [
     "127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1",
     "fc00::1", "fe80::1", "240.0.0.1",
@@ -70,6 +81,19 @@ def test_candidate_failures_remain_independent_and_emit_all_dimensions(tmp_path,
         "site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades",
     }
     assert results[1]["result"]["observations"]["site_disponibilidade"]["estado"] == "confirmado"
+
+
+def test_check_candidates_marks_site_under_declared_nonshared_domain(tmp_path, monkeypatch):
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
+    results = []
+
+    def check(url, **kwargs):
+        results.append((url, kwargs["declared_domain"]))
+        return {"observations": {"site_disponibilidade": {"estado": "confirmado"}}}
+
+    monkeypatch.setattr(verifier, "check_candidate", check)
+    verifier.check_candidates(["https://www.example.com/"], declared_domains=["example.com", "compartilhado"])
+    assert results == [("https://www.example.com/", True), ("https://example.com/", True)]
 
 
 @pytest.mark.parametrize("reason", ["robots_disallow", "robots_indisponivel", "http_bloqueado"])
@@ -162,19 +186,95 @@ def test_name_cep_without_number_is_unverified():
     assert not result.name_cep_match and not result.address_number
 
 
+def test_business_name_and_normalized_address_confirm_probable_with_comma_number():
+    result = analyze_html(
+        "<footer>Inove Engenharia Ltda, Av. Tal, 2700 - sala 03</footer>",
+        establishment_legal_name="Inove Engenharia Ltda", establishment_street="Avenida Tal",
+        establishment_number="2700", establishment_complement="Sala 03",
+    )
+    assert result.company_address_match and result.address_number
+
+
+def test_address_without_business_name_does_not_match():
+    result = analyze_html("<footer>Av. Tal, 2700 - sala 03</footer>",
+                          establishment_street="Avenida Tal", establishment_number="2700",
+                          establishment_complement="Sala 03")
+    assert not result.company_address_match
+
+
+def test_owner_cnpj_rules_exact_same_root_and_foreign_root():
+    from types import SimpleNamespace
+    from ics.site_verifier import _ownership_state
+
+    exact = _synthetic_cnpj("ABCDEF120001")
+    same_root = _synthetic_cnpj("ABCDEF120002")
+    other_root = _synthetic_cnpj("UVWXYZ120001")
+    assert _ownership_state(SimpleNamespace(cnpjs={exact}), exact) == ("confirmado", None)
+    assert _ownership_state(SimpleNamespace(cnpjs={same_root}), exact) == (
+        "provavel", "mesma_pj_outra_unidade")
+    assert _ownership_state(SimpleNamespace(cnpjs={other_root}), exact) == ("conflitante", None)
+
+
 def test_decompression_limit_is_after_gzip_expansion():
     with pytest.raises(SiteTooLarge, match="limite_2mb"):
         SiteVerifier.decompress(gzip.compress(b"x" * (2 * 1024 * 1024 + 1)), "gzip")
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
-def test_robots_http_errors_are_unavailable_not_allowed(tmp_path, monkeypatch, status):
+@pytest.mark.parametrize(("status", "expected"), [
+    (401, "robots_bloqueado"), (403, "robots_bloqueado"),
+    (404, None), (410, None), (500, "robots_indisponivel"),
+])
+def test_robots_statuses_follow_adr012(tmp_path, monkeypatch, status, expected):
     from ics.site_verifier import _Reply
 
     verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
     monkeypatch.setattr(verifier, "get", lambda *_args, **_kwargs: _Reply(status, {}, b""))
-    assert verifier.robots_block_reason("https://example.com/private") == "robots_indisponivel"
-    assert not verifier.robots_allowed("https://example.com/private")
+    assert verifier.robots_block_reason("https://example.com/private") == expected
+    assert verifier.robots_allowed("https://example.com/private") is (expected is None)
+
+
+def test_robots_follows_up_to_five_redirects_with_ssrf_resolution(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", max_redirects=3, min_interval_s=0)
+    calls, resolutions = [], []
+
+    def transport(url, *_args):
+        calls.append(url)
+        count = len(calls)
+        return (_Reply(302, {"location": f"/{count}"}, b"") if count <= 5
+                else _Reply(200, {}, b"User-agent: *\nAllow: /"))
+
+    verifier.transport = transport
+    monkeypatch.setattr("ics.site_verifier.resolve_public",
+                        lambda host, port: resolutions.append((host, port)) or ["93.184.216.34"])
+    assert verifier.robots_block_reason("https://example.com/private") is None
+    assert len(calls) == 6 and len(resolutions) == 11
+
+
+def test_robots_429_persists_retry_after_and_prevents_domain_requests(tmp_path, monkeypatch):
+    import sqlite3
+    from ics.site_verifier import SiteTemporarilyUnavailable, _Reply
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0)
+    token = verifier._reserve("example.com")
+    verifier._release("example.com", token)
+    calls = []
+    monkeypatch.setattr(verifier, "get", lambda *args, **kwargs:
+                        calls.append(kwargs) or _Reply(429, {"retry-after": "60"}, b""))
+    with pytest.raises(SiteTemporarilyUnavailable) as error:
+        verifier.robots_block_reason("https://example.com/")
+    assert error.value.retry_at is not None
+    assert len(calls) == 1
+    with sqlite3.connect(verifier.state_path) as db:
+        retry_at, = db.execute("SELECT retry_after FROM site_domain_state WHERE domain='example.com'").fetchone()
+    assert retry_at == pytest.approx(error.value.retry_at)
+    monkeypatch.delattr(verifier, "get")
+    monkeypatch.setattr("ics.site_verifier.resolve_public",
+                        lambda *_args: pytest.fail("embargo deve ocorrer antes do DNS"))
+    with pytest.raises(SiteTemporarilyUnavailable):
+        verifier.get("https://example.com/")
+    assert len(calls) == 1
 
 
 def test_robots_disallow_and_http_block_have_distinct_reasons(tmp_path, monkeypatch):
@@ -238,7 +338,8 @@ def test_candidate_output_keeps_four_independent_dimensions(tmp_path, monkeypatc
     assert functionality["funcionalidades"] == ["agenda"]
     assert functionality["funcionalidades_procuradas"] == ["agenda", "clube", "contato", "site_mobile"]
     assert functionality["paginas_prioritarias_lidas"] == {
-        "urls_lidas": ["https://example.com/"], "categorias_encontradas": [], "completa": True,
+        "urls_lidas": ["https://example.com/"], "categorias_encontradas": [],
+        "cobertura": "cobertura_limitada",
     }
     assert functionality["versao_protocolo"].startswith("sha256:")
 
@@ -250,6 +351,78 @@ def test_protocol_signals_find_segment_features_and_only_report_that_segments_ca
     )
     assert result.protocol_features == {"agenda", "clube"}
     assert "loja" not in result.protocol_features
+
+
+def test_generic_protocol_detects_all_defined_channel_signals():
+    result = analyze_html(
+        '<a href="mailto:oi@fixture.invalid">Contato</a>'
+        '<a href="https://wa.me/5516999999999">WhatsApp</a>'
+        '<a href="https://instagram.com/fixture">Instagram</a>'
+        '<a href="https://www.google.com/maps/place/Fixture">Mapa</a>'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">',
+        segment="generico", url="https://fixture.invalid/",
+    )
+    assert result.protocol_features == {
+        "contato", "whatsapp", "https", "site_mobile", "redes_sociais", "google_business",
+    }
+
+
+def test_functionality_states_mark_missing_signals_and_javascript_as_not_assessable():
+    from ics.site_verifier import _functionality_states
+
+    specification = [{"id": "without_signal", "sinais": []}, {"id": "known", "sinais": ["href:/known"]}]
+    assert _functionality_states(set(), specification) == {
+        "without_signal": "nao_avaliavel", "known": "nao_detectada",
+    }
+    assert _functionality_states(set(), specification, javascript_dependent=True) == {
+        "without_signal": "nao_avaliavel", "known": "nao_avaliavel",
+    }
+
+
+@pytest.mark.parametrize(("max_pages", "expected"), [
+    (2, "cobertura_ampliada"), (1, "cobertura_limitada"),
+])
+def test_coverage_requires_one_read_priority_and_no_unread_links(tmp_path, monkeypatch, max_pages, expected):
+    from ics.site_verifier import _Reply
+
+    config = tmp_path / "sources.toml"
+    config.write_text(f"[sources.site_estabelecimento]\nenabled=true\nmax_pages={max_pages}\n", encoding="utf-8")
+    home = '<a href="/contato">Contato</a><p>' + "texto de teste " * 30 + "</p>"
+
+    def transport(url, *_args):
+        if url.endswith("/robots.txt"):
+            return _Reply(200, {}, b"User-agent: *\nAllow: /")
+        return _Reply(200, {"content-type": "text/html"},
+                      (home if url.endswith("/") else "<p>Contato acessível</p>").encode())
+
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda *_: ["93.184.216.34"])
+    result = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0,
+                          transport=transport, storage=_Storage(tmp_path), max_pages=max_pages).check_candidate(
+                              "https://coverage.example/", segment="generico")
+    value = result["observations"]["site_funcionalidades"]["valor"]
+    assert value["paginas_prioritarias_lidas"]["cobertura"] == expected
+    assert value["estados_funcionalidade"]["contato"] == "detectada"
+
+
+def test_coverage_counts_priority_links_found_on_read_priority_pages(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    config = tmp_path / "sources.toml"
+    config.write_text("[sources.site_estabelecimento]\nenabled=true\nmax_pages=2\n", encoding="utf-8")
+
+    def transport(url, *_args):
+        if url.endswith("/robots.txt"):
+            return _Reply(200, {}, b"User-agent: *\nAllow: /")
+        html = ('<a href="/contato">Contato</a>' if url.endswith("/") else
+                '<a href="/privacidade">Política de privacidade</a>')
+        return _Reply(200, {"content-type": "text/html"}, (html + " texto " * 40).encode())
+
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda *_: ["93.184.216.34"])
+    result = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0,
+                          transport=transport, storage=_Storage(tmp_path), max_pages=2).check_candidate(
+                              "https://nested.example/", segment="generico")
+    pages = result["observations"]["site_funcionalidades"]["valor"]["paginas_prioritarias_lidas"]
+    assert pages["cobertura"] == "cobertura_limitada"
 
 
 def test_saved_html_reextraction_is_local_and_keeps_candidate_url():
@@ -458,6 +631,93 @@ class _Storage:
         return {"verified": [], "failed": [], "errors": {}}
 
 
+def _verify_fixture(tmp_path, monkeypatch, html, *, cnpj, **identity):
+    from ics.site_verifier import _Reply
+
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    config = tmp_path / "sources.toml"
+    config.write_text('[sources.site_estabelecimento]\nenabled=true\nmax_pages=3\nmin_interval_s=0\n',
+                      encoding="utf-8")
+
+    def transport(url, *_args):
+        return (_Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /")
+                if url.endswith("/robots.txt") else
+                _Reply(200, {"content-type": "text/html"}, html.encode()))
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0,
+                            transport=transport, storage=_Storage(tmp_path))
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda *_: ["93.184.216.34"])
+    return verifier.check_candidate("https://fixture.example/", establishment_cnpj=cnpj, **identity)
+
+
+def test_fixture_e2_declared_domain_distinctive_title_and_city_is_probable(tmp_path, monkeypatch):
+    result = _verify_fixture(
+        tmp_path, monkeypatch, "<title>Imobiliária E2 | São Carlos</title><h1>Imobiliária E2</h1>",
+        cnpj=_synthetic_cnpj("ABCDEF120001"), establishment_name="Imobiliária E2",
+        establishment_legal_name="Imobiliária E2 Ltda", establishment_city="São Carlos",
+        establishment_uf="SP", segment="imobiliarias", declared_domain=True,
+    )
+    assert result["observations"]["site_titularidade"]["estado"] == "provavel"
+
+
+def test_common_segment_name_and_branch_terms_do_not_match_in_another_city(tmp_path, monkeypatch):
+    result = _verify_fixture(
+        tmp_path, monkeypatch,
+        "<title>Padaria Pão de Ouro | Campinas</title><h1>Padaria Pão de Ouro</h1><p>Campinas</p>",
+        cnpj=_synthetic_cnpj("ABCDEF120001"), establishment_name="Padaria Pão de Ouro Ltda",
+        establishment_legal_name="Padaria Pão de Ouro Ltda", establishment_city="São Carlos",
+        establishment_uf="SP", segment="padarias", declared_domain=True,
+    )
+    assert result["observations"]["site_titularidade"]["estado"] == "nao_verificado"
+
+
+def test_fixture_inove_name_and_address_probable_but_address_alone_not(tmp_path, monkeypatch):
+    cnpj = _synthetic_cnpj("ABCDEF120001")
+    address = "<footer>Inove Engenharia Ltda, Av. Tal, 2700 - sala 03</footer>"
+    with_name = _verify_fixture(
+        tmp_path / "with-name", monkeypatch, address, cnpj=cnpj,
+        establishment_legal_name="Inove Engenharia Ltda", establishment_street="Avenida Tal",
+        establishment_number="2700", establishment_complement="Sala 03",
+    )
+    without_name = _verify_fixture(
+        tmp_path / "without-name", monkeypatch, "<footer>Av. Tal, 2700 - sala 03</footer>", cnpj=cnpj,
+        establishment_street="Avenida Tal", establishment_number="2700", establishment_complement="Sala 03",
+    )
+    assert with_name["observations"]["site_titularidade"]["estado"] == "provavel"
+    assert without_name["observations"]["site_titularidade"]["estado"] == "nao_verificado"
+
+
+def test_fixture_fs_same_root_other_unit_is_probable_with_reason(tmp_path, monkeypatch):
+    establishment = _synthetic_cnpj("ABCDEF120001")
+    other_unit = _synthetic_cnpj("ABCDEF120002")
+    result = _verify_fixture(tmp_path, monkeypatch, f"<footer>CNPJ: {other_unit}</footer>", cnpj=establishment)
+    ownership = result["observations"]["site_titularidade"]
+    assert ownership["estado"] == "provavel"
+    assert ownership["valor"]["motivo"] == "mesma_pj_outra_unidade"
+
+
+def test_fixture_pratika_other_city_is_unverified_unless_foreign_responsible_cnpj(tmp_path, monkeypatch):
+    own_cnpj = _synthetic_cnpj("ABCDEF120001")
+    foreign_cnpj = _synthetic_cnpj("UVWXYZ120001")
+    identity = {"establishment_name": "Pratika Contábil", "establishment_city": "São Carlos",
+                "declared_domain": True}
+    other_city = "<title>Contabilidade Pratika | Campinas</title><p>Atendimento em Campinas</p>"
+    unverified = _verify_fixture(tmp_path / "unverified", monkeypatch, other_city, cnpj=own_cnpj, **identity)
+    conflicting = _verify_fixture(tmp_path / "conflicting", monkeypatch,
+                                  other_city + f"<footer>CNPJ: {foreign_cnpj}</footer>",
+                                  cnpj=own_cnpj, **identity)
+    assert unverified["observations"]["site_titularidade"]["estado"] == "nao_verificado"
+    assert conflicting["observations"]["site_titularidade"]["estado"] == "conflitante"
+
+
+def test_exact_cnpj_mentioned_only_as_incidental_partner_does_not_confirm():
+    cnpj = _synthetic_cnpj("ABCDEF120001")
+    analysis = analyze_html(f"<p>Marca parceira, CNPJ: {cnpj}</p>")
+    from ics.site_verifier import _ownership_state
+    assert cnpj not in analysis.cnpjs
+    assert _ownership_state(analysis, cnpj)[0] == "nao_verificado"
+
+
 @pytest.mark.parametrize("home_cnpj, expected", [
     ("", ["/contato", "/sobre", "/termos", "/privacidade"]),
     ("<p>CNPJ 11.222.333/0001-81</p>", ["/contato", "/sobre", "/servicos", "/produtos"]),
@@ -648,3 +908,16 @@ def test_dns_inexistente_nao_vira_robots_indisponivel(tmp_path, monkeypatch):
     verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0)
     with pytest.raises(SiteDNSNotFound):
         verifier.robots_block_reason("https://nao-existe.example.com.br/")
+
+
+def test_segundo_cnpj_nao_gera_conflito_e_nome_so_de_ramo_nao_identifica():
+    from types import SimpleNamespace
+
+    from ics.site_verifier import _distinctive_name_matches, _ownership_state
+
+    own, other = "11222333000181", "19131243000197"
+    both = SimpleNamespace(cnpjs={own, other}, company_address_match=False,
+                           identity_name_match=False, city_match=False)
+    assert _ownership_state(both, own) == ("provavel", None)
+    assert not _distinctive_name_matches(("Comercio e Servicos Ltda",), "Comercio e servicos", city="Sao Carlos",
+                                         uf="SP", segment="outros")

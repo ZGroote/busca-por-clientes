@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_STATE = Path(r"C:\ics\state\piloto\rodar.sqlite3")
 DEFAULT_OUTPUT = Path(r"C:\ics\run\piloto")
 ATTRIBUTES = ("endereco", "nome_fantasia", "razao_social", "segmento", "relevancia_comercial",
-              "site_candidato", "dominio_email")
+              "site_candidato", "dominio_email", "rel_pessoa_juridica")
 STATE_SQL = """SELECT entity_id, atributo, valor, estado, observation_id
 FROM public.estado_em(current_date, clock_timestamp(), NULL, ARRAY[%s]::bigint[], %s::text[])"""
 
@@ -44,7 +44,13 @@ def _rows(conn, cnpj):
                           (cnpj,)).fetchone()
     if not entity:
         raise LookupError("estabelecimento não localizado")
-    return entity["id"], [dict(row) for row in conn.execute(STATE_SQL, (entity["id"], list(ATTRIBUTES))).fetchall()]
+    rows = [dict(row) for row in conn.execute(STATE_SQL, (entity["id"], list(ATTRIBUTES))).fetchall()]
+    relation = next((row["valor"] for row in rows
+                     if row["atributo"] == "rel_pessoa_juridica" and isinstance(row["valor"], dict)), {})
+    company_id = relation.get("entity_id")
+    if company_id is not None:
+        rows.extend(dict(row) for row in conn.execute(STATE_SQL, (company_id, ["razao_social"])).fetchall())
+    return entity["id"], rows
 
 
 def _candidate_inputs(rows):
@@ -66,17 +72,22 @@ def _candidate_inputs(rows):
 
 
 def _protocol_segment(segment, path=ROOT / "config" / "protocolos.toml"):
-    """Segmento sem protocolo: verifica o site, não procura funcionalidades (o motor se abstém)."""
+    """Usa o catálogo específico ou o protocolo genérico para segmentos sem protocolo próprio."""
     with Path(path).open("rb") as file:
-        return segment if segment in tomllib.load(file)["segmentos"] else None
+        return segment if segment in tomllib.load(file)["segmentos"] else "generico"
 
 
 def _entity_facts(rows, sample):
     facts = {row["atributo"]: row for row in rows}
     address = (facts.get("endereco") or {}).get("valor") or {}
-    return {"name": (facts.get("nome_fantasia") or {}).get("valor") or
-                    (facts.get("razao_social") or {}).get("valor") or "",
+    legal_name = (facts.get("razao_social") or {}).get("valor") or ""
+    return {"name": (facts.get("nome_fantasia") or {}).get("valor") or legal_name,
+            "legal_name": legal_name,
             "cep": address.get("cep", ""), "number": address.get("numero", ""),
+            "street": " ".join(filter(None, (address.get("tipo_logradouro"), address.get("logradouro")))),
+            "complement": address.get("complemento", ""),
+            "uf": address.get("uf", ""),
+            "city": "São Carlos" if str(address.get("municipio", "")) == "7079" else "",
             "segment": sample.get("segmento") or (facts.get("segmento") or {}).get("valor") or ""}
 
 
@@ -110,9 +121,13 @@ def _run_entity(conn, verifier, sample, *, dry):
     bytes_read = 0
     if not dry:
         t = time.perf_counter()
-        checked = verifier.check_candidates(sites, emails, establishment_name=facts["name"],
+        checked = verifier.check_candidates(sites, declared_domains=emails, establishment_name=facts["name"],
+            establishment_legal_name=facts["legal_name"],
             establishment_cnpj=sample["id"], establishment_cep=facts["cep"],
-            establishment_number=facts["number"], segment=_protocol_segment(facts["segment"]))
+            establishment_street=facts["street"], establishment_number=facts["number"],
+            establishment_complement=facts["complement"], establishment_city=facts["city"],
+            establishment_uf=facts["uf"],
+            segment=_protocol_segment(facts["segment"]))
         timings["verificacao"] = time.perf_counter() - t
         storage = verifier.storage
         for item in checked:

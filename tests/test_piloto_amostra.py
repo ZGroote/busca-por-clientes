@@ -63,6 +63,37 @@ def test_alocacao_recusa_o_impossivel_e_menos_de_seis_segmentos():
         amostra.draw([r for r in population() if r["segmento"] in ("s0", "s1")])
 
 
+def test_exclude_used_ids_removes_only_matching_population_rows():
+    rows = [{"id": "a"}, {"id": "b"}, {"id": "c"}]
+    kept, count = amostra.exclude_used_ids(rows, {"b", "missing"})
+    assert [row["id"] for row in kept] == ["a", "c"]
+    assert count == 1
+
+
+def test_main_reads_exclusion_csv_and_reports_removed_count(tmp_path, monkeypatch, capsys):
+    population_rows = [
+        {"id": key, "tem_candidato": "sim", "segmento": "fixture"}
+        for key in ("used-1", "keep-1", "used-2", "keep-2")
+    ]
+    exclusion_file = tmp_path / "used.csv"
+    exclusion_file.write_text("id\nused-1\nused-2\nmissing\n", encoding="utf-8")
+    monkeypatch.setattr(amostra, "population_from_db", lambda env: population_rows)
+    captured = {}
+
+    def fake_draw(rows, seed):
+        captured["ids"] = [row["id"] for row in rows]
+        return [], []
+
+    monkeypatch.setattr(amostra, "draw", fake_draw)
+    output = tmp_path / "sample.csv"
+    gold = tmp_path / "gold.csv"
+    assert amostra.main(["--excluir", str(exclusion_file), "--saida", str(output),
+                         "--gabarito", str(gold)]) == 0
+    summary = __import__("json").loads(output.with_suffix(".json").read_text(encoding="utf-8"))
+    assert captured["ids"] == ["keep-1", "keep-2"]
+    assert summary["excluidos"] == 2
+
+
 def test_metricas_conferem_a_mao():
     rules = load_public_suffixes()
     sample = [{"id": str(i), "segmento": "x" if i < 4 else "y", "tem_candidato": "nao" if i == 5 else "sim",

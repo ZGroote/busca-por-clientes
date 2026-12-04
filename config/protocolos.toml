@@ -966,3 +966,31 @@ sinais = [
     "jsonld:@type=Corporation",
 ]
 hipotese = "Se o canal comercial não estiver visível, vale verificar se um comprador consegue identificar com quem falar."
+
+[generico]
+canais = ["site", "contato", "whatsapp", "google_business", "redes_sociais"]
+
+[[generico.funcionalidades]]
+id = "contato"
+sinais = ["href:mailto:", "href:tel:", "href:/contato", "href:/contact"]
+
+[[generico.funcionalidades]]
+id = "whatsapp"
+sinais = ["comum:whatsapp"]
+
+[[generico.funcionalidades]]
+id = "https"
+sinais = ["esquema_https"]
+
+[[generico.funcionalidades]]
+id = "site_mobile"
+sinais = ["meta:viewport"]
+
+[[generico.funcionalidades]]
+id = "redes_sociais"
+sinais = ["comum:instagram", "href:facebook.com/", "href:linkedin.com/", "href:tiktok.com/",
+          "href:youtube.com/", "href:x.com/"]
+
+[[generico.funcionalidades]]
+id = "google_business"
+sinais = ["href:google.com/maps", "href:maps.app.goo.gl/", "href:g.page/"]
