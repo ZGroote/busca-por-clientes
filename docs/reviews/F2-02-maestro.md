@@ -19,3 +19,6 @@ Sondagem reproduzível (`analyze_html`):
 
 ## Mantém
 `site_estabelecimento` com `enabled=false`. A tarefa agendada só será instalada quando o piloto for aprovado. Os testes para os itens 1 a 4 usam exatamente a sondagem acima, mais um caso positivo de cada.
+
+## Item 7 (achado do Gerente Claude, 2026-12-03)
+`record_observations` grava as 4 dimensões **sem a URL candidata no valor**. Como a deduplicação compara valor + estado por entidade/atributo/fonte (0103), dois candidatos com resultado igual viram uma só observação, presa ao lote da primeira URL, e o segundo site some. Corrigir incluindo a URL candidata (normalizada) no valor de cada dimensão, com um teste de dois candidatos idênticos no Postgres descartável. Obrigatório antes de qualquer execução real.
