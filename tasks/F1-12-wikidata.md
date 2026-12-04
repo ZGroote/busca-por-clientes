@@ -1,4 +1,6 @@
 # F1-12 — Sites e CNPJs pelo Wikidata (executor: Pesquisador Codex, conta Codex 1, GPT-6-Luna medium; dono: Gerente Claude)
+
+> **Revisão (2026-12-03):** a política de User-Agent da Wikimedia exige contato verificável. Por isso **não há acesso automatizado**: o operador roda as consultas `.rq` uma vez no navegador (query.wikidata.org) e salva os JSONs em `C:icsunwikidata`. O código só importa esses arquivos (origem `wikidata_manual`, com sha256 e data do arquivo). Ignore abaixo o que fala em fonte `wikidata`, `ics.fetch` ou consulta real.
 Fonte auxiliar de **descoberta** de site (ADR-011). Gera candidatos, nunca prova: o verificador é a F2-02.
 ## Passo 0 — termos (antes de qualquer código)
 Ler e citar (link, trecho, data de acesso): política de User-Agent da Wikimedia, limites do Wikidata Query Service (WDQS), licença CC0 dos dados. Se algo proibir o uso automatizado, pare e reporte.
