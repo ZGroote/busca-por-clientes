@@ -13,3 +13,10 @@ Regras:
 - Falha de um estabelecimento não derruba a execução; vai para o relatório.
 - Saída: `C:\ics\run\piloto\resultado.csv` (uma linha por estabelecimento, com estados e ids das observações) e `resumo.json` (contagens por estado, por segmento, telemetria).
 Testes: com transporte HTTP falso e Postgres descartável (`_app`): fluxo completo de 3 estabelecimentos (um com site confirmado, um sem candidato, um com site bloqueado por robots), retomada após falha simulada no 2º, modo seco com a fonte desligada. Sem rede real, sem banco real, sem commit.
+
+## Notas do Gerente Claude (2026-12-04, sobre o código atual; valem sobre o texto acima)
+- `record_observations` já cria um `ingestion_run` e publica **por URL candidata**. Use-a como está, em vez de um `publicar_lote` único.
+- `check_candidates` devolve duas formas: sucesso em `item["result"]`, falha com `observations` no próprio item (sem `content_sha256`). Grave e teste as duas.
+- `dominio_email = 'compartilhado'` não é candidato.
+- O `estado_em` com filtros só existe com a 0105 (`db/pendentes/`; o LAB tem, o DEV ainda não). Nos testes, aplique-a no banco descartável.
+- O `--env` é texto livre (`lab`, `dev`). Não rode contra banco nenhum nesta tarefa.
