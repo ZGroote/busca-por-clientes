@@ -51,7 +51,7 @@ PROTOCOLS = ROOT / "config" / "protocolos.toml"
 def _configured(path):
     defaults = {"enabled": False, "max_pages": 3, "min_interval_s": 10, "timeout_s": 20,
                 "max_decompressed_bytes": MAX_DECOMPRESSED, "max_redirects": 3,
-                "user_agent": "ICS/0.0.1"}
+                "janela_orcamento_dias": 30, "user_agent": "ICS/0.0.1"}
     try:
         with Path(path).open("rb") as file:
             config = tomllib.load(file)["sources"][SOURCE]
@@ -64,6 +64,9 @@ def _configured(path):
         value = config.get(name)
         if isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name == "max_redirects" else 1):
             result[name] = value
+    value = config.get("janela_orcamento_dias")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 1:
+        result["janela_orcamento_dias"] = value
     value = config.get("min_interval_s")
     if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
         result["min_interval_s"] = value
@@ -505,6 +508,7 @@ class SiteVerifier:
     def __init__(self, *, state_path=Path(r"C:\ics\state\fetch.sqlite3"), storage=None,
                  transport=None, max_pages=None, min_interval_s=None, timeout_s=None,
                  max_decompressed_bytes=None, max_redirects=None, user_agent=None,
+                 janela_orcamento_dias=None,
                  config_path=ROOT / "config" / "sources.toml",
                  platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
         self.state_path = Path(state_path)
@@ -514,6 +518,8 @@ class SiteVerifier:
         configured = _configured(self.config_path)
         self.enabled = configured["enabled"]
         self.max_pages = configured["max_pages"] if max_pages is None else max_pages
+        self.janela_orcamento_dias = (configured["janela_orcamento_dias"] if janela_orcamento_dias is None
+                                     else janela_orcamento_dias)
         self.min_interval_s = configured["min_interval_s"] if min_interval_s is None else min_interval_s
         self.timeout_s = configured["timeout_s"] if timeout_s is None else timeout_s
         self.max_decompressed_bytes = (configured["max_decompressed_bytes"]
@@ -562,6 +568,7 @@ class SiteVerifier:
 
     def _reserve(self, domain, *, page=False):
         self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        blocked = False
         with sqlite3.connect(self.state_path, timeout=30) as db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS site_domain_state (domain TEXT PRIMARY KEY, requests INTEGER NOT NULL DEFAULT 0, pages INTEGER NOT NULL DEFAULT 0, last_at REAL NOT NULL DEFAULT 0, busy_until REAL NOT NULL DEFAULT 0, busy_token TEXT)")
@@ -570,16 +577,34 @@ class SiteVerifier:
                 db.execute("ALTER TABLE site_domain_state ADD COLUMN busy_until REAL NOT NULL DEFAULT 0")
             if "busy_token" not in columns:
                 db.execute("ALTER TABLE site_domain_state ADD COLUMN busy_token TEXT")
+            if "page_history_migrated" not in columns:
+                db.execute("ALTER TABLE site_domain_state ADD COLUMN page_history_migrated INTEGER NOT NULL DEFAULT 0")
+            db.execute("CREATE TABLE IF NOT EXISTS site_page_history (id INTEGER PRIMARY KEY, domain TEXT NOT NULL, visited_at REAL NOT NULL)")
+            db.execute("CREATE INDEX IF NOT EXISTS site_page_history_domain_time ON site_page_history(domain,visited_at)")
             db.execute("INSERT OR IGNORE INTO site_domain_state(domain) VALUES (?)", (domain,))
-            requests, pages, last_at, busy_until = db.execute(
-                "SELECT requests,pages,last_at,busy_until FROM site_domain_state WHERE domain=?", (domain,)).fetchone()
-            if page and pages >= self.max_pages:
-                raise SiteBlocked(f"Limite de {self.max_pages} páginas em {domain}")
+            requests, pages, last_at, busy_until, migrated = db.execute(
+                "SELECT requests,pages,last_at,busy_until,page_history_migrated FROM site_domain_state WHERE domain=?",
+                (domain,)).fetchone()
             now = clock.time()
+            if not migrated:
+                db.executemany("INSERT INTO site_page_history(domain,visited_at) VALUES (?,?)",
+                               ((domain, last_at) for _ in range(pages)))
+                db.execute("UPDATE site_domain_state SET page_history_migrated=1 WHERE domain=?", (domain,))
+            if page:
+                cutoff = now - self.janela_orcamento_dias * 86400
+                recent_pages, = db.execute(
+                    "SELECT count(*) FROM site_page_history WHERE domain=? AND visited_at>?", (domain, cutoff),
+                ).fetchone()
+                blocked = recent_pages >= self.max_pages
             reserved = max(now, last_at + self.min_interval_s, busy_until)
-            token = uuid.uuid4().hex
-            db.execute("UPDATE site_domain_state SET requests=requests+1,pages=pages+?,last_at=?,busy_until=?,busy_token=? WHERE domain=?",
-                       (int(page), reserved, reserved + self.timeout_s, token, domain))
+            if not blocked:
+                token = uuid.uuid4().hex
+                db.execute("UPDATE site_domain_state SET requests=requests+1,pages=pages+?,last_at=?,busy_until=?,busy_token=? WHERE domain=?",
+                           (int(page), reserved, reserved + self.timeout_s, token, domain))
+                if page:
+                    db.execute("INSERT INTO site_page_history(domain,visited_at) VALUES (?,?)", (domain, reserved))
+        if blocked:
+            raise SiteBlocked(f"Limite de {self.max_pages} páginas em {domain} na janela de {self.janela_orcamento_dias} dias")
         if reserved > now:
             clock.sleep(reserved - now)
         return token

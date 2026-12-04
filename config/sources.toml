@@ -96,6 +96,7 @@ user_agent = "ICS/0.0.1"
 [sources.site_estabelecimento]
 enabled = false
 max_pages = 5
+janela_orcamento_dias = 30
 min_interval_s = 10
 timeout_s = 20
 max_decompressed_bytes = 2097152

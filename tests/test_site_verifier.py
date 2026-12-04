@@ -553,6 +553,7 @@ def test_verifier_keeps_conservative_defaults_when_config_or_fields_are_missing(
         assert (verifier.max_pages, verifier.min_interval_s, verifier.timeout_s,
                 verifier.max_decompressed_bytes, verifier.max_redirects, verifier.user_agent) == (
                     3, 10, 20, 2 * 1024 * 1024, 3, "ICS/0.0.1")
+        assert verifier.janela_orcamento_dias == 30
     assert not missing.enabled and partial.enabled
 
 
@@ -563,6 +564,7 @@ def test_page_budget_expires_after_configured_window(tmp_path, monkeypatch):
     now = [1_000_000]
     monkeypatch.setattr("ics.site_verifier.clock.time", lambda: now[0])
     first = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0)
+    assert first.janela_orcamento_dias == 2
     token = first._reserve("window.example", page=True)
     first._release("window.example", token)
     with pytest.raises(SiteBlocked):
@@ -592,16 +594,28 @@ def test_legacy_page_count_is_migrated_at_last_at(tmp_path, monkeypatch):
 
 
 def test_two_verifier_instances_share_page_budget(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
     config = tmp_path / "sources.toml"
     config.write_text("[sources.site_estabelecimento]\nenabled = true\nmax_pages = 1\n", encoding="utf-8")
     monkeypatch.setattr("ics.site_verifier.clock.time", lambda: 1_000_000)
     path = tmp_path / "shared.sqlite"
     first = SiteVerifier(state_path=path, config_path=config, min_interval_s=0)
     second = SiteVerifier(state_path=path, config_path=config, min_interval_s=0)
-    token = first._reserve("shared.example", page=True)
-    first._release("shared.example", token)
-    with pytest.raises(SiteBlocked):
-        second._reserve("shared.example", page=True)
+    barrier = Barrier(2)
+
+    def reserve(verifier):
+        barrier.wait()
+        try:
+            token = verifier._reserve("shared.example", page=True)
+            verifier._release("shared.example", token)
+            return True
+        except SiteBlocked:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        assert sorted(workers.map(reserve, (first, second))) == [False, True]
 
 
 def test_links_que_nao_sao_pagina_nao_derrubam_a_verificacao(tmp_path, monkeypatch):
