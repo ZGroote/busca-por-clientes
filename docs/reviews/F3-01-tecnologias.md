@@ -18,3 +18,5 @@ Corrigir:
 4. `GTM-XXXX` sensível a maiúsculas e dentro de script/iframe. Tirar `__RUNTIME__` sozinho.
 5. Menção fraca com limite de palavra; "em breve" sozinho não é site em construção (exigir página quase sem outro conteúdo, ou só "em construção"/estacionado).
 6. Transformar as seis sondagens em testes negativos.
+
+**Rodada 2: aceita.** As sondagens não dão mais falso positivo. Corrigi eu: o trecho de evidência guardava o telefone do link `wa.me` (agora mascarado, com teste). 52 testes passam. Assinaturas de plataformas não testadas em sites reais.
