@@ -20,7 +20,7 @@ from psycopg.rows import dict_row
 
 from ics.fetch import Fetcher
 from ics.importers.cnpj import app_connection
-from ics.storage import StorageManager
+from ics.storage import StorageConfig, StorageManager
 
 
 SOURCE_URL = "https://download.geofabrik.de/south-america/brazil/sudeste/sudeste-261201.osm.pbf"
@@ -28,6 +28,7 @@ EXTRACT_DATE = date(2026, 12, 1)
 ATTRIBUTION = "© OpenStreetMap contributors"
 LICENSE_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 GROUP = "osm/geofabrik/sudeste/20261201/3548906"
+TERRITORY_GROUP = "ibge/malhas/2022/3548906"
 EXTRACTOR_VERSION = "osm_sites_v1"
 PROTOCOLO = "osm_sites_v1"
 MAX_PBF_BYTES = 900_000_000
@@ -144,8 +145,113 @@ def _belongs_to_bbox(point, bbox):
     return point is not None and bbox[0] <= point[0] <= bbox[2] and bbox[1] <= point[1] <= bbox[3]
 
 
-def extract_pois(pbf_path: Path, bbox: tuple[float, float, float, float], *, index_path: Path):
-    """Retém POIs dentro do bbox; pyosmium lê o PBF e guarda o índice de nós em disco."""
+def _parse_wkt_polygons(wkts):
+    polygons = []
+    number = re.compile(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?")
+    for wkt in wkts:
+        kind = wkt.split("(", 1)[0].strip().upper()
+        if kind not in {"POLYGON", "MULTIPOLYGON"}:
+            raise ValueError(f"Geometria territorial inválida: {kind}")
+        polygon_depth = 1 if kind == "POLYGON" else 2
+        ring_depth = polygon_depth + 1
+        depth, polygon, ring = 0, None, None
+        for token in re.finditer(r"[()]|[^(),]+", wkt):
+            value = token.group()
+            if value == "(":
+                depth += 1
+                if depth == polygon_depth:
+                    polygon = []
+                elif depth == ring_depth:
+                    ring = []
+            elif value == ")":
+                if depth == ring_depth and ring:
+                    if len(ring) < 4 or ring[0] != ring[-1]:
+                        raise ValueError("Anel territorial inválido")
+                    polygon.append(ring)
+                    ring = None
+                elif depth == polygon_depth and polygon:
+                    polygons.append(polygon)
+                    polygon = None
+                depth -= 1
+            elif depth == ring_depth and ring is not None:
+                ordinates = number.findall(value)
+                if len(ordinates) < 2 or len(ordinates) % 2:
+                    raise ValueError("Coordenadas territoriais inválidas")
+                ring.extend((float(ordinates[i]), float(ordinates[i + 1]))
+                            for i in range(0, len(ordinates), 2))
+        if depth != 0 or polygon is not None or ring is not None:
+            raise ValueError("WKT territorial incompleto")
+    if not polygons:
+        raise ValueError("Grupo territorial sem polígonos")
+    return polygons
+
+
+def _ring_location(point, ring):
+    x, y = point
+    inside = False
+    for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+        cross = (x - x1) * (y2 - y1) - (y - y1) * (x2 - x1)
+        if abs(cross) < 1e-12 and min(x1, x2) <= x <= max(x1, x2) and min(y1, y2) <= y <= max(y1, y2):
+            return 0
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return 1 if inside else -1
+
+
+def _polygon_index(polygons):
+    index = {}
+    for polygon in polygons:
+        points = [point for ring in polygon for point in ring]
+        bounds = (min(p[0] for p in points), min(p[1] for p in points),
+                  max(p[0] for p in points), max(p[1] for p in points))
+        shape = (bounds, polygon)
+        for gx in range(math.floor(bounds[0] / _GRID_DEGREES), math.floor(bounds[2] / _GRID_DEGREES) + 1):
+            for gy in range(math.floor(bounds[1] / _GRID_DEGREES), math.floor(bounds[3] / _GRID_DEGREES) + 1):
+                index.setdefault((gx, gy), []).append(shape)
+    return index
+
+
+def _inside_polygons(point, index):
+    gx, gy = math.floor(point[0] / _GRID_DEGREES), math.floor(point[1] / _GRID_DEGREES)
+    for bounds, polygon in index.get((gx, gy), ()):
+        if not (bounds[0] <= point[0] <= bounds[2] and bounds[1] <= point[1] <= bounds[3]):
+            continue
+        outer = _ring_location(point, polygon[0])
+        if outer >= 0 and not any(_ring_location(point, hole) == 1 for hole in polygon[1:]):
+            return True
+    return False
+
+
+def _load_territory_polygons(conn):
+    from psycopg.conninfo import make_conninfo
+    from ics.postgres_catalog import PostgresCatalog
+
+    pg_storage = StorageManager(
+        StorageConfig(root=Path(r"C:\ics\evidence\dev")),
+        catalog=PostgresCatalog(make_conninfo(conn.info.dsn, password=conn.info.password)),
+    )
+    hashes = pg_storage.objects(TERRITORY_GROUP)
+    if not hashes:
+        raise RuntimeError(f"Grupo de polígonos IBGE ausente no StorageManager: {TERRITORY_GROUP}")
+    digest = hashes[-1]
+    payload = json.loads(pg_storage.get(digest))
+    if payload.get("municipio") != "3548906" or not payload.get("setores"):
+        raise RuntimeError("Objeto do StorageManager não contém setores de São Carlos")
+    wkts = [item.get("wkt") for item in payload["setores"] if isinstance(item.get("wkt"), str)]
+    if len(wkts) != len(payload["setores"]):
+        raise RuntimeError("Polígono IBGE contém setor sem geometria WKT")
+    return _parse_wkt_polygons(wkts), digest
+
+
+def _polygon_bounds(polygons):
+    points = [point for polygon in polygons for ring in polygon for point in ring]
+    return (min(point[0] for point in points), min(point[1] for point in points),
+            max(point[0] for point in points), max(point[1] for point in points))
+
+
+def extract_pois(pbf_path: Path, bbox: tuple[float, float, float, float], *, index_path: Path,
+                 polygon_index):
+    """Retém POIs dentro do polígono; bbox só limita a varredura do PBF."""
     import osmium
 
     rows = {}
@@ -160,6 +266,8 @@ def extract_pois(pbf_path: Path, bbox: tuple[float, float, float, float], *, ind
             continue
         point = _point_from_object(obj)
         if not _belongs_to_bbox(point, bbox):
+            continue
+        if not _inside_polygons(point, polygon_index):
             continue
         if obj.is_area():
             osm_type, osm_id = ("w", obj.orig_id()) if obj.from_way() else ("r", obj.orig_id())
@@ -232,9 +340,10 @@ def match_candidate(establishment: dict, pois: list[dict] | dict):
     return {"status": "provavel", **candidates[0], "candidates": candidates}
 
 
-def _read_osm_records(pbf_path, bbox, extract_date):
+def _read_osm_records(pbf_path, bbox, extract_date, polygon_index):
     with tempfile.TemporaryDirectory(prefix="ics-osm-index-") as index_dir:
-        rows = extract_pois(Path(pbf_path), bbox, index_path=Path(index_dir) / "locations.data")
+        rows = extract_pois(Path(pbf_path), bbox, index_path=Path(index_dir) / "locations.data",
+                            polygon_index=polygon_index)
     return [{**row, "extract_date": extract_date} for row in rows]
 
 
@@ -337,13 +446,15 @@ def _register_match_results(conn, run_id, digest, clip_hash, run_date, establish
     return totals, levels, samples
 
 
-def store_clip(records, *, digest, source_bytes, run_date, source_url, bbox, storage):
+def store_clip(records, *, digest, source_bytes, run_date, source_url, bbox, storage,
+               polygon_sha256=None):
     if not records:
         raise ValueError("O recorte não contém POIs; interrompendo antes de publicar lote vazio")
     manifest = {"source_url": source_url, "source_sha256": digest, "extract_date": run_date.isoformat(),
                 "source_bytes": source_bytes, "extractor": EXTRACTOR_VERSION,
                 "attribution": ATTRIBUTION, "license": LICENSE_URL,
-                "bbox": bbox, "features": len(records)}
+                "bbox_scan": bbox, "territory_group": TERRITORY_GROUP,
+                "territory_sha256": polygon_sha256, "features": len(records)}
     clipped = b"".join(json.dumps({**r, "extract_date": r["extract_date"].isoformat()},
                                    ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode() + b"\n"
                        for r in records)
@@ -354,9 +465,11 @@ def store_clip(records, *, digest, source_bytes, run_date, source_url, bbox, sto
     return clip_hash, manifest
 
 
-def store_and_import(records, *, digest, source_bytes, run_date, source_url, bbox, conn, storage):
+def store_and_import(records, *, digest, source_bytes, run_date, source_url, bbox, conn, storage,
+                     polygon_sha256=None):
     clip_hash, _ = store_clip(records, digest=digest, source_bytes=source_bytes,
-                              run_date=run_date, source_url=source_url, bbox=bbox, storage=storage)
+                              run_date=run_date, source_url=source_url, bbox=bbox, storage=storage,
+                              polygon_sha256=polygon_sha256)
     with conn.transaction():
         from ics.temporal import load_config
         load_config(conn)
@@ -422,26 +535,32 @@ def download_pbf(fetcher: Fetcher, url: str, path: Path):
         return stream.sha256, size
 
 
-def main(argv=None, *, fetcher=None, storage=None, conn=None):
+def main(argv=None, *, fetcher=None, storage=None, conn=None, polygon_wkts=None,
+         polygon_sha256=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", choices=("dev",), default="dev")
     parser.add_argument("--stage-only", action="store_true",
-                        help="guarda o recorte no StorageManager sem acessar o PostgreSQL")
+                        help="guarda o recorte no StorageManager sem carregar POIs no PostgreSQL")
     parser.add_argument("--url", default=SOURCE_URL)
-    parser.add_argument("--bbox", nargs=4, type=float, default=(-48.11, -22.18, -47.70, -21.59),
-                        metavar=("WEST", "SOUTH", "EAST", "NORTH"))
     args = parser.parse_args(argv)
-    if args.bbox[0] >= args.bbox[2] or args.bbox[1] >= args.bbox[3]:
-        parser.error("bbox inválido")
     parsed_url = urlsplit(args.url)
     version = re.search(r"sudeste-(\d{6})\.osm\.pbf$", parsed_url.path)
     if (parsed_url.scheme != "https" or parsed_url.hostname != "download.geofabrik.de"
             or not version):
         parser.error("Use URL HTTPS datada do PBF Sudeste no host oficial Geofabrik")
     run_date = datetime.strptime("20" + version.group(1), "%Y%m%d").date()
-    bbox = tuple(args.bbox)
-    owns_conn = conn is None and not args.stage_only
-    conn = conn or (None if args.stage_only else app_connection("dev"))
+    owns_conn = conn is None
+    if polygon_wkts is None:
+        conn = conn or app_connection("dev")
+        polygons, polygon_sha256 = _load_territory_polygons(conn)
+    else:
+        polygons = _parse_wkt_polygons(polygon_wkts)
+        polygon_sha256 = polygon_sha256 or hashlib.sha256(
+            "\n".join(polygon_wkts).encode("utf-8")).hexdigest()
+        if conn is None and not args.stage_only:
+            conn = app_connection("dev")
+    polygon_index = _polygon_index(polygons)
+    bbox = _polygon_bounds(polygons)
     fetcher = fetcher or Fetcher()
     storage = storage or StorageManager()
     started = datetime.now(timezone.utc)
@@ -449,11 +568,11 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None):
         with tempfile.TemporaryDirectory(prefix="ics-osm-") as temp:
             pbf_path = Path(temp) / "sudeste.osm.pbf"
             digest, bytes_received = download_pbf(fetcher, args.url, pbf_path)
-            records = _read_osm_records(pbf_path, bbox, run_date)
+            records = _read_osm_records(pbf_path, bbox, run_date, polygon_index)
         if args.stage_only:
             clip_hash, manifest = store_clip(records, digest=digest, source_bytes=bytes_received,
                                              run_date=run_date, source_url=args.url, bbox=bbox,
-                                             storage=storage)
+                                             storage=storage, polygon_sha256=polygon_sha256)
             report = {**manifest, "source_sha256": digest, "clip_sha256": clip_hash,
                       "download_bytes": bytes_received, "sites": sum(any(
                           row["tags"].get(k) for k in ("website", "contact:website", "url")) for row in records),
@@ -463,7 +582,7 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None):
             return report
         report = store_and_import(records, digest=digest, source_bytes=bytes_received,
                                   run_date=run_date, source_url=args.url, bbox=bbox,
-                                  conn=conn, storage=storage)
+                                  conn=conn, storage=storage, polygon_sha256=polygon_sha256)
         report.update({"url": args.url, "download_bytes": bytes_received, "env": "dev",
                        "extract_date": run_date.isoformat(), "bbox": bbox,
                        "attribution": ATTRIBUTION, "license": LICENSE_URL,

@@ -7,6 +7,7 @@ import pytest
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
+import ics.osm_sites as module
 from ics.osm_sites import extract_pois, match_candidate, normalize_site_url
 
 pytest_plugins = ["test_schema_temporal"]
@@ -26,10 +27,41 @@ def test_extracts_small_pbf_without_phone_or_email(tmp_path: Path):
             id=2, version=1, location=(-47.0, -22.0),
             tags={"name": "Fora do recorte", "shop": "supermarket"},
         ))
-    rows = extract_pois(pbf, (-48.0, -23.0, -47.5, -21.0), index_path=tmp_path / "locations.data")
+    polygon_index = module._polygon_index(module._parse_wkt_polygons([
+        "POLYGON ((-48 -23, -47.5 -23, -47.5 -21, -48 -21, -48 -23))"
+    ]))
+    rows = extract_pois(pbf, (-48.0, -23.0, -47.5, -21.0), index_path=tmp_path / "locations.data",
+                        polygon_index=polygon_index)
     assert len(rows) == 1
     assert "addr:phone" not in rows[0]["tags"] and "addr:email" not in rows[0]["tags"]
     assert rows[0]["osm_id"] == 1
+
+
+def test_extracts_by_sector_polygon_not_its_bounding_box(tmp_path: Path):
+    from ics.osm_sites import _inside_polygons, _parse_wkt_polygons, _polygon_index
+
+    polygon = _parse_wkt_polygons([
+        "POLYGON ((0 0, 4 0, 4 4, 0 4, 0 0), (1 1, 3 1, 3 3, 1 3, 1 1))",
+        "MULTIPOLYGON (((5 0, 6 0, 6 1, 5 1, 5 0)))",
+    ])
+    index = _polygon_index(polygon)
+    assert _inside_polygons((0, 2), index)  # boundary is included
+    assert _inside_polygons((0.5, 0.5), index)
+    assert not _inside_polygons((2, 2), index)  # hole
+    assert not _inside_polygons((4.5, 2), index)  # within global bounds, outside all sectors
+    assert _inside_polygons((5.5, 0.5), index)  # second multipolygon component
+
+    pbf = tmp_path / "polygon.osm.pbf"
+    with osmium.SimpleWriter(str(pbf)) as writer:
+        writer.add_node(osmium.osm.mutable.Node(id=1, version=1, location=(0.5, 0.5),
+                                              tags={"name": "Dentro", "shop": "bakery"}))
+        writer.add_node(osmium.osm.mutable.Node(id=2, version=1, location=(2, 2),
+                                              tags={"name": "Buraco", "shop": "bakery"}))
+        writer.add_node(osmium.osm.mutable.Node(id=3, version=1, location=(4.5, 2),
+                                              tags={"name": "Fora no bbox", "shop": "bakery"}))
+    rows = extract_pois(pbf, (0, 0, 6, 4), index_path=tmp_path / "polygon-locations.data",
+                        polygon_index=index)
+    assert [row["osm_id"] for row in rows] == [1]
 
 
 def test_exact_address_match_and_site_normalization():
@@ -43,7 +75,6 @@ def test_exact_address_match_and_site_normalization():
 
 def test_stage_only_stores_clip_without_opening_postgres(monkeypatch):
     import hashlib
-    import ics.osm_sites as module
 
     record = {"osm_type": "n", "osm_id": 1, "osm_version": 1,
               "extract_date": date(2026, 12, 1), "geom": (-47.88, -22.01),
@@ -66,7 +97,8 @@ def test_stage_only_stores_clip_without_opening_postgres(monkeypatch):
     monkeypatch.setattr(module, "download_pbf", download)
     monkeypatch.setattr(module, "_read_osm_records", lambda *_args: [record])
     monkeypatch.setattr(module, "app_connection", lambda *_args: pytest.fail("PostgreSQL não deve ser aberto"))
-    report = module.main(["--stage-only"], fetcher=object(), storage=storage)
+    report = module.main(["--stage-only"], fetcher=object(), storage=storage,
+                         polygon_wkts=["POLYGON ((-48 -23, -47.5 -23, -47.5 -21, -48 -21, -48 -23))"])
     assert report["staged_only"] and report["features"] == 1
     assert len(storage.objects) == 2 and all(obj[2] for obj in storage.objects)
 
