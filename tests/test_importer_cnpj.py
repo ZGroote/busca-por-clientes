@@ -454,10 +454,13 @@ def test_07_cnpj_ausente_nao_gera_observacao(scenario):
     })
     run()
     previous = _count(app, "observation")
-    assert run(DEC)["observacoes_novas"] == 0
+    report = run(DEC)
+    assert report["observacoes_novas"] == 0
+    assert report["cobertura"] == "parcial"
+    assert report["cobertura_motivos"]["chaves_ausentes_acima_1_porcento"]["disparado"] is True
     assert _count(app, "observation") == previous
     assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"},
-                               {"referencia": DEC_REF, "status": "ausente"}]
+                              {"referencia": DEC_REF, "status": "desconhecido"}]
     assert _facts(app, DEC_REF)[(CNPJ, "situacao_cadastral")]["valor"] == "02"
 
 
@@ -1683,3 +1686,70 @@ def test_linha_identica_em_dois_arquivos_conta_uma_vez(scenario):
     assert report["linhas_repetidas_identicas"] == 1
     assert report["estabelecimentos_sao_carlos"] == 1
     assert _presence(app) == [{"referencia": NOV_REF, "status": "presente"}]
+
+
+def _coverage_fixture_month(reference, total=100, *, missing=(), closed=()):
+    basics = [f"A{index:07d}" for index in range(total)]
+    establishments = [_establishment(basic=basic, order="0001", status="08" if index in closed else "02")
+                      for index, basic in enumerate(basics) if index not in missing]
+    companies = [_company(basic) for basic in basics]
+    simples = [_simple(basic) for basic in basics]
+    return _month(reference, establishments=establishments, companies=companies, simples=simples)
+
+
+def _coverage_snapshot(app, reference):
+    row = app.execute("SELECT cobertura FROM snapshot WHERE referencia=%s", (reference,)).fetchone()
+    return row["cobertura"]
+
+
+def test_snapshot_is_complete_when_no_coverage_trigger_applies(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _month()
+    report = run()
+    assert report["cobertura"] == _coverage_snapshot(app, NOV_REF) == "completa"
+    assert report["cobertura_motivos"]["linhas_repetidas_identicas"] == {
+        "disparado": False, "quantidade": 0,
+    }
+    assert report["cobertura_motivos"]["snapshot_anterior"] is None
+
+
+def test_identical_repeated_establishment_makes_snapshot_partial(scenario):
+    app, fetcher, _, _, _, run = scenario
+    files = _month()
+    prior = "D" + NOV_REF.replace(day=NOV_REF.day - 1).strftime("%y%m%d")[1:]
+    files["Estabelecimentos1.zip"] = _zip(
+        f"K3241.K03200Y1.{prior}.ESTABELE", [_establishment()])
+    fetcher.months[NOV] = files
+    report = run()
+    assert report["cobertura"] == _coverage_snapshot(app, NOV_REF) == "parcial"
+    assert report["cobertura_motivos"]["linhas_repetidas_identicas"] == {
+        "disparado": True, "quantidade": 1,
+    }
+
+
+def test_missing_previous_month_closed_establishment_is_partial_and_not_absent(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _coverage_fixture_month(NOV_REF, closed={0})
+    run(NOV)
+    fetcher.months[DEC] = _coverage_fixture_month(DEC_REF, missing={0})
+    report = run(DEC)
+    reasons = report["cobertura_motivos"]
+    missing_cnpj = "A0000000" + "0001" + "99"
+    assert reasons["baixados_anteriores_ausentes"] == {"disparado": True, "quantidade": 1}
+    assert reasons["chaves_ausentes_acima_1_porcento"]["disparado"] is False
+    assert report["cobertura"] == _coverage_snapshot(app, DEC_REF) == "parcial"
+    assert _presence(app, missing_cnpj) == [
+        {"referencia": NOV_REF, "status": "presente"},
+        {"referencia": DEC_REF, "status": "desconhecido"},
+    ]
+
+
+def test_more_than_one_percent_missing_keys_makes_snapshot_partial(scenario):
+    app, fetcher, _, _, _, run = scenario
+    fetcher.months[NOV] = _coverage_fixture_month(NOV_REF)
+    run(NOV)
+    fetcher.months[DEC] = _coverage_fixture_month(DEC_REF, missing={0, 1})
+    report = run(DEC)
+    reason = report["cobertura_motivos"]["chaves_ausentes_acima_1_porcento"]
+    assert reason == {"disparado": True, "quantidade": 2, "total_anterior": 100, "percentual": 2.0}
+    assert report["cobertura"] == _coverage_snapshot(app, DEC_REF) == "parcial"

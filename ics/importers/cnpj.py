@@ -1025,6 +1025,37 @@ def register_facts(cursor, facts, reference, run_id):
     ).fetchone()[0]
 
 
+def _prior_establishments(cursor, reference):
+    previous = cursor.execute(
+        """SELECT s.id, s.referencia, r.publicado_em FROM public.snapshot s
+           JOIN public.ingestion_run r ON r.id = s.ingestion_run_id
+           WHERE s.fonte = %s AND s.cobertura <> 'lacuna' AND r.estado = 'concluida'
+             AND r.publicado_em IS NOT NULL AND s.referencia < %s
+           ORDER BY s.referencia DESC, s.id DESC LIMIT 1""",
+        (SOURCE, reference),
+    ).fetchone()
+    if not previous:
+        return None, {}
+    snapshot_id, prior_reference, published_at = previous
+    rows = cursor.execute(
+        """SELECT e.chave_natural, prior_status.valor
+           FROM public.establishment_seen seen
+           JOIN public.entity e ON e.id = seen.entity_id
+           LEFT JOIN LATERAL (
+               SELECT o.valor #>> '{}' AS valor
+               FROM public.observation o
+               JOIN public.ingestion_run origin ON origin.id = o.ingestion_run_id
+               WHERE o.entity_id = e.id AND o.atributo = 'situacao_cadastral' AND o.fonte = %s
+                 AND origin.estado = 'concluida' AND origin.publicado_em <= %s
+               ORDER BY origin.publicado_em DESC, o.valido_desde_max DESC, o.id DESC
+               LIMIT 1
+           ) prior_status ON true
+           WHERE seen.snapshot_id = %s AND e.tipo = 'estabelecimento_cadastral'""",
+        (SOURCE, published_at, snapshot_id),
+    ).fetchall()
+    return prior_reference, {row[0]: row[1] for row in rows}
+
+
 def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash, report, email_policy):
     print(f"{report['mes']} carga de pessoas jurídicas", file=sys.stderr, flush=True)
     companies = {}
@@ -1046,28 +1077,60 @@ def stage_month(conn, cursor, run_id, reference, selected, basics, manifest_hash
             report["observacoes_novas"] += register_facts(cursor, facts, reference, run_id)
 
     print(f"{report['mes']} carga de estabelecimentos e presenças", file=sys.stderr, flush=True)
-    snapshot, = cursor.execute(
-        """INSERT INTO public.snapshot (fonte, referencia, layout_versao, manifesto_sha256,
-                                        obtido_em, cobertura, ingestion_run_id)
-           VALUES (%s, %s, %s, %s, clock_timestamp(), 'completa', %s) RETURNING id""",
-        (SOURCE, reference, LAYOUT, manifest_hash, run_id),
-    ).fetchone()
-    def establishment_rows():
+    def establishment_rows(state=None):
         # A Receita já publicou arquivos sobrepostos (2024-10: Estabelecimentos3 repete linhas do 4).
         # Linha idêntica conta uma vez e fica no relatório; mesma chave com conteúdo diferente segue falhando.
-        seen = {}
+        state = state if state is not None else {"seen": {}}
+        seen = state.setdefault("seen", {})
+        state.setdefault("repetidas", 0)
         report["linhas_repetidas_identicas"] = 0
         for name in ESTAB:
             path, meta = selected[name]
             for row in recorte_rows(path, replay_name=name, email_policy=email_policy):
                 key, content = "".join(row[:3]), hashlib.blake2b("\x1f".join(row).encode("utf-8"), digest_size=16).digest()
                 if seen.get(key) == content:
-                    report["linhas_repetidas_identicas"] += 1
+                    state["repetidas"] += 1
+                    report["linhas_repetidas_identicas"] = state["repetidas"]
                     continue
                 if key in seen:
                     raise ImportErrorCNPJ(f"CNPJ repetido com conteúdo divergente em {name}")
                 seen[key] = content
                 yield row, meta["recorte_sha256"]
+
+    scan = {"seen": {}}
+    for _ in establishment_rows(scan):
+        pass
+    prior_reference, previous = _prior_establishments(cursor, reference)
+    current_keys = scan["seen"].keys()
+    missing_count = sum(key not in current_keys for key in previous)
+    missing_closed_count = sum(status == "08" and key not in current_keys
+                               for key, status in previous.items())
+    previous_count = len(previous)
+    missing_percent = missing_count * 100 / previous_count if previous_count else 0
+    repeated_count = scan["repetidas"]
+    reasons = {
+        "snapshot_anterior": prior_reference.isoformat() if prior_reference else None,
+        "linhas_repetidas_identicas": {"disparado": repeated_count > 0, "quantidade": repeated_count},
+        "baixados_anteriores_ausentes": {"disparado": missing_closed_count > 0,
+                                          "quantidade": missing_closed_count},
+        "chaves_ausentes_acima_1_porcento": {
+            "disparado": previous_count > 0 and missing_count * 100 > previous_count,
+            "quantidade": missing_count, "total_anterior": previous_count,
+            "percentual": round(missing_percent, 4),
+        },
+    }
+    coverage = "parcial" if any(item["disparado"] for key, item in reasons.items()
+                                 if key != "snapshot_anterior") else "completa"
+    report["cobertura"] = coverage
+    report["cobertura_motivos"] = reasons
+    del scan, previous, current_keys
+
+    snapshot, = cursor.execute(
+        """INSERT INTO public.snapshot (fonte, referencia, layout_versao, manifesto_sha256,
+                                        obtido_em, cobertura, ingestion_run_id)
+           VALUES (%s, %s, %s, %s, clock_timestamp(), %s, %s) RETURNING id""",
+        (SOURCE, reference, LAYOUT, manifest_hash, coverage, run_id),
+    ).fetchone()
 
     rows = establishment_rows()
     for batch in batched(rows, BATCH):
@@ -1120,6 +1183,7 @@ def empty_report(month):
         "segundos_bloqueado_envio",
     ), 0)
     return {**report, "mes": month, "referencia": None, "run_id": None,
+            "cobertura": None, "cobertura_motivos": {},
             "status": "publicado", "arquivos": [], "pico_ram_bytes": peak_memory(),
             "remocoes": dict.fromkeys(REDACTED_FIELDS, 0), "banco_bytes": None,
             "dominios_email": dict.fromkeys(
