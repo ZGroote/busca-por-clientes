@@ -90,3 +90,28 @@ timeout_s = 120
 max_retries = 1
 max_wait_s = 300
 user_agent = "ICS/0.0.1"
+
+# Sites candidatos; habilitar somente após aprovação do piloto (ADR-012).
+[sources.site_estabelecimento]
+enabled = false
+max_pages = 3
+min_interval_s = 10
+timeout_s = 20
+max_decompressed_bytes = 2097152
+max_redirects = 3
+user_agent = "ICS/0.0.1"
+
+# Wikidata Query Service. User-Agent com contato autorizado pelo operador apenas nesta fonte.
+# Política UA: https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
+# https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API
+[sources.wikidata]
+enabled = true
+allowed_hosts = ["query.wikidata.org"]
+rpm = 1
+rph = 10
+rpd = 10
+min_interval_s = 60
+timeout_s = 60
+max_retries = 0
+max_wait_s = 300
+user_agent = "ICS/0.0.1 (https://github.com/ZGroote)"

@@ -400,6 +400,17 @@ class Fetcher:
         with closing(self._stream(source_id, config, url, response)) as response._blocks:
             yield response
 
+    def verify_site(self, url, *, establishment_name="", establishment_cnpj="",
+                    establishment_cep="", establishment_number=""):
+        """Verifica um candidato com transporte SSRF seguro e quotas PSL persistentes."""
+        from .site_verifier import SiteVerifier
+
+        verifier = SiteVerifier(state_path=self.state_path, storage=self._storage)
+        return verifier.check_candidate(url, establishment_name=establishment_name,
+                                       establishment_cnpj=establishment_cnpj,
+                                       establishment_cep=establishment_cep,
+                                       establishment_number=establishment_number)
+
     def _stream(self, source_id, config, url, response):
         attempts = self._attempts(source_id, config, "GET")
         headers = {"User-Agent": config["user_agent"], "Accept-Encoding": "identity"}

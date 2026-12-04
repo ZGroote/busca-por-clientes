@@ -114,6 +114,7 @@ class RemoteBackend(Protocol):
     def verify_remote(self, local_path: Path, remote_dir: str) -> bool: ...
 
     def copy_from_remote(self, remote_file: str, local_dir: Path) -> None: ...
+    def delete_file(self, remote_file: str) -> None: ...
 
 
 class RcloneBackend:
@@ -151,12 +152,31 @@ class RcloneBackend:
             text=True,
         )
 
+    def delete_file(self, remote_file: str) -> None:
+        stat = subprocess.run([self.rclone_bin, "lsjson", "--stat", "--", remote_file],
+                              check=False, capture_output=True, text=True)
+        if stat.returncode in (3, 4):
+            return
+        if stat.returncode:
+            raise subprocess.CalledProcessError(stat.returncode, stat.args, stat.stdout, stat.stderr)
+        try:
+            subprocess.run([self.rclone_bin, "deletefile", "--", remote_file],
+                           check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError:
+            retry = subprocess.run([self.rclone_bin, "lsjson", "--stat", "--", remote_file],
+                                   check=False, capture_output=True, text=True)
+            if retry.returncode not in (3, 4):
+                raise
+
 
 class StorageCatalog(Protocol):
     """Persistência usada pelo gerenciador, independente de SQLite."""
 
     def get_object(self, sha256: str) -> dict[str, Any] | None: ...
     def list_group_hashes(self, group_name: str) -> list[str]: ...
+    def list_group_objects(self, group_name: str) -> list[dict[str, Any]]: ...
+    def list_group_packs(self, group_name: str) -> list[dict[str, Any]]: ...
+    def delete_group(self, group_name: str) -> None: ...
     def remove_local_object(self, sha256: str, remove: Callable[[dict[str, Any]], None]) -> None: ...
     def upsert_object(
         self, *, sha256: str, size: int, group_name: str, reproducible: bool, location: str,
@@ -167,7 +187,7 @@ class StorageCatalog(Protocol):
         sha256: str, size: int, object_hashes: list[str],
     ) -> dict[str, Any]: ...
     def get_pack(self, pack_id: str) -> dict[str, Any] | None: ...
-    def list_pending_packs(self) -> list[dict[str, Any]]: ...
+    def list_pending_packs(self, group_name: str | None = None) -> list[dict[str, Any]]: ...
     def mark_pack_uploaded(self, pack_id: str) -> None: ...
     def mark_pack_verified(self, pack_id: str) -> None: ...
     def list_evictable_objects(self) -> list[dict[str, Any]]: ...
@@ -245,6 +265,28 @@ class _Catalog:
                 "SELECT sha256 FROM storage_object WHERE group_name = ? ORDER BY created_at, rowid",
                 (group_name,),
             )]
+
+    def list_group_objects(self, group_name: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM storage_object WHERE group_name = ? ORDER BY created_at, rowid",
+                (group_name,),
+            )]
+
+    def list_group_packs(self, group_name: str) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            return [dict(row) for row in conn.execute(
+                "SELECT * FROM storage_pack WHERE group_name = ? ORDER BY created_at, id",
+                (group_name,),
+            )]
+
+    def delete_group(self, group_name: str) -> None:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM cache_entry WHERE pack_id IN "
+                         "(SELECT id FROM storage_pack WHERE group_name = ?)", (group_name,))
+            conn.execute("DELETE FROM storage_object WHERE group_name = ?", (group_name,))
+            conn.execute("DELETE FROM storage_pack WHERE group_name = ?", (group_name,))
 
     def remove_local_object(self, sha256: str, remove: Callable[[dict[str, Any]], None]) -> None:
         with self._connect() as conn:
@@ -346,15 +388,14 @@ class _Catalog:
             ).fetchone()
             return dict(row) if row else None
 
-    def list_pending_packs(self) -> list[dict[str, Any]]:
+    def list_pending_packs(self, group_name: str | None = None) -> list[dict[str, Any]]:
         with self._connect() as conn:
-            rows = conn.execute(
-                """
-                SELECT * FROM storage_pack
-                WHERE status IN ('pending', 'uploaded')
-                ORDER BY created_at ASC, id ASC
-                """
-            ).fetchall()
+            if group_name is None:
+                rows = conn.execute("SELECT * FROM storage_pack WHERE status IN ('pending','uploaded') ORDER BY created_at,id")
+            else:
+                rows = conn.execute("SELECT * FROM storage_pack WHERE status IN ('pending','uploaded') AND group_name=? ORDER BY created_at,id",
+                                    (group_name,))
+            rows = rows.fetchall()
             return [dict(r) for r in rows]
 
     def mark_pack_uploaded(self, pack_id: str) -> None:
@@ -628,13 +669,15 @@ class StorageManager:
 
         return created_packs
 
-    def upload_pending(self) -> dict[str, Any]:
+    def upload_pending(self, *, group_name: str | None = None) -> dict[str, Any]:
         """Envia pacotes pendentes ao COLD e só marca verified após conferência."""
         verified: list[str] = []
         failed: list[str] = []
         errors: dict[str, str] = {}
 
-        for pack in self._catalog.list_pending_packs():
+        pending = (self._catalog.list_pending_packs() if group_name is None
+                   else self._catalog.list_pending_packs(group_name))
+        for pack in pending:
             pack_id = pack["id"]
             zip_path = Path(pack["local_path"])
             manifest_path = zip_path.with_name(f"{pack_id}.manifest.json")
@@ -662,6 +705,39 @@ class StorageManager:
                 errors[pack_id] = f"{type(exc).__name__}: {exc}"
 
         return {"verified": verified, "failed": failed, "errors": errors}
+
+    def expire_group(self, group_name: str, *, motivo: str) -> list[str]:
+        """Apaga uma coorte expirada de HOT e COLD após registrar a ação."""
+        _validate_group(group_name)
+        if not group_name.startswith("evidencia/site_html/") or not motivo.strip():
+            raise ValueError("Expiração restrita a grupos de HTML de sites com motivo")
+        objects = self._catalog.list_group_objects(group_name)
+        packs = self._catalog.list_group_packs(group_name)
+        for pack in packs:
+            if pack["status"] in ("uploaded", "verified"):
+                self._remote.delete_file(pack["remote_path"])
+                remote_dir, _, name = pack["remote_path"].rpartition("/")
+                if not remote_dir or not name:
+                    raise ValueError("Caminho remoto inválido no pacote expirado")
+                self._remote.delete_file(f"{remote_dir}/{Path(name).stem}.manifest.json")
+        audit_path = self.root / "audit.jsonl"
+        with audit_path.open("a", encoding="utf-8") as audit:
+            for obj in objects:
+                audit.write(json.dumps({"quando": _utc_now_iso(), "sha256": obj["sha256"],
+                                        "grupo": group_name, "tamanho": obj["size"],
+                                        "motivo": motivo.strip(), "acao": "expirado"},
+                                       ensure_ascii=False) + "\n")
+            audit.flush()
+            os.fsync(audit.fileno())
+        for obj in objects:
+            self.object_path(obj["sha256"]).unlink(missing_ok=True)
+        for pack in packs:
+            local_zip = Path(pack["local_path"])
+            for path in (local_zip, local_zip.with_name(f"{pack['id']}.manifest.json"),
+                         local_zip.with_suffix(".sha256"), self.cache_dir / f"{pack['id']}.zip"):
+                path.unlink(missing_ok=True)
+        self._catalog.delete_group(group_name)
+        return [obj["sha256"] for obj in objects]
 
     def _pack_manifest(self, pack: dict[str, Any]) -> dict[str, Any]:
         path = Path(pack["local_path"]).with_name(f"{pack['id']}.manifest.json")

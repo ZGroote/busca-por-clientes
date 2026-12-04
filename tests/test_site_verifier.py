@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
+
+import pytest
+from datetime import date
+from datetime import UTC, datetime, timedelta
+import gzip
+from time import monotonic, sleep
+
+from test_schema_temporal import cluster, db as temporal_db, _entity
+
+from ics.site_verifier import (SiteBlocked, SiteTimeout, SiteVerifier, analyze_html, expire_site_html,
+                               is_public_address, record_observations, registrable_domain,
+                               store_site_html, requires_javascript)
+
+
+@pytest.mark.parametrize("address", [
+    "127.0.0.1", "10.0.0.1", "169.254.169.254", "::1", "::ffff:127.0.0.1",
+    "fc00::1", "fe80::1", "240.0.0.1",
+])
+def test_ssrf_blocks_non_public_addresses(address):
+    assert not is_public_address(address)
+
+
+@pytest.mark.parametrize("url", ["file:///etc/passwd", "ftp://example.com/", "http://example.com:8080/"])
+def test_url_scheme_and_port_are_rejected(url):
+    with pytest.raises(ValueError):
+        SiteVerifier.validate_url(url)
+
+
+def test_registrable_domain_shares_quota_across_subdomains():
+    assert registrable_domain("a.shop.example.com.br") == "example.com.br"
+    assert registrable_domain("b.example.com.br") == "example.com.br"
+
+
+def test_page_budget_is_enforced_across_subdomains(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", max_pages=1,
+                            min_interval_s=0, transport=lambda *args: _Reply(200, {}, b"ok"))
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
+    verifier.get("https://a.example.com.br/")
+    with pytest.raises(SiteBlocked, match="Limite de 1 páginas"):
+        verifier.get("https://b.example.com.br/")
+
+
+def test_candidate_failures_remain_independent_and_emit_all_dimensions(tmp_path, monkeypatch):
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
+
+    def check(url, **kwargs):
+        if "bad" in url:
+            from ics.site_verifier import SiteDNSNotFound
+            raise SiteDNSNotFound("DNS inexistente")
+        return {"observations": {"site_disponibilidade": {"estado": "confirmado"}}}
+
+    monkeypatch.setattr(verifier, "check_candidate", check)
+    results = verifier.check_candidates(["https://bad.example/", "https://ok.example/"],
+                                        ["loja@empresa.example"])
+    assert len(results) == 3
+    assert results[0]["observations"]["site_disponibilidade"]["estado"] == "nao_localizado"
+    assert set(results[0]["observations"]) == {
+        "site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades",
+    }
+    assert results[1]["result"]["observations"]["site_disponibilidade"]["estado"] == "confirmado"
+
+
+def test_maestro_probe_rejects_payment_cnpj_reserved_word_and_unmatched_address():
+    html = """<p>Pagamento processado por PagSeguro Internet Ltda 08.561.701/0001-01</p>
+        <a href="/x">Todos os direitos reservados</a>
+        <p>Padaria Sol CEP 13560-000 nº 99</p>"""
+    result = analyze_html(html, establishment_name="Padaria Sol",
+                          establishment_cep="13560-000", establishment_number="98")
+    assert result.cnpjs == set()
+    assert result.features == set()
+    assert not result.name_cep_match
+    assert not result.address_number
+
+
+def test_cnpj_labeled_in_footer_counts_and_label_on_previous_line_counts():
+    footer = analyze_html("<footer>Razão Social: Padaria Sol<br>CNPJ/MF 11.222.333/0001-81</footer>")
+    previous = analyze_html("<p>CNPJ</p><p>11.222.333/0001-81</p>")
+    assert footer.cnpjs == previous.cnpjs == {"11222333000181"}
+
+
+def test_address_match_requires_exact_establishment_name_cep_and_number():
+    html = "<footer>Padaria Sol CEP 13560-000 nº 99</footer>"
+    match = analyze_html(html, establishment_name="Padaria Sol", establishment_cep="13560-000",
+                         establishment_number="99")
+    mismatch = analyze_html(html, establishment_name="Padaria Sol", establishment_cep="13560-001",
+                            establishment_number="98")
+    missing = analyze_html(html, establishment_name="Padaria Sol")
+    assert match.name_cep_match and match.address_number
+    assert not mismatch.name_cep_match and not mismatch.address_number
+    assert not missing.name_cep_match and not missing.address_number
+
+
+def test_feature_words_are_whole_and_known_provider_link_is_confirmed():
+    negative = analyze_html('<a href="/x">Todos os direitos reservados</a>')
+    probable = analyze_html('<a href="/agendamento">Agendamento</a>')
+    confirmed = analyze_html('<a href="https://calendly.com/padaria/agenda">Agende aqui</a>')
+    assert negative.features == set()
+    assert probable.features == {"agendamento"}
+    assert probable.confirmed_features == set()
+    assert confirmed.features == confirmed.confirmed_features == {"agendamento"}
+
+
+def test_javascript_required_detects_short_page_that_requests_javascript():
+    assert not requires_javascript("<p>Site simples com bastante texto " + "x" * 250 + "</p>")
+    assert requires_javascript("<noscript>Ative o JavaScript para continuar</noscript><script src='/app.js'></script>")
+
+
+def test_multiple_cnpjs_mark_association_as_network_and_alphanumeric_validates():
+    result = analyze_html("<footer>CNPJ 11.222.333/0001-81 e CNPJ 12.345.678/0001-95</footer>")
+    assert len(result.cnpjs) == 2
+    base = "AABB1CC20001"
+    values = [ord(char) - 48 for char in base]
+    def dv(length, weights):
+        remainder = sum(value * weight for value, weight in zip(values[:length], weights)) % 11
+        return str(0 if remainder < 2 else 11 - remainder)
+    first = dv(12, (5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+    values.append(int(first))
+    second = dv(13, (6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2))
+    assert analyze_html(f"<footer>CNPJ {base}{first}{second}</footer>").cnpjs == {base + first + second}
+
+
+def test_name_and_cep_without_number_is_unverified():
+    result = analyze_html("<footer>Loja Exemplo, CEP 13560-000</footer>", establishment_name="Loja Exemplo")
+    assert not result.name_cep_match and not result.address_number
+
+
+def test_personal_contact_is_removed_from_evidence():
+    result = analyze_html('<footer>Loja Exemplo contato Maria Silva maria.silva@gmail.com (16) 99999-1234</footer>')
+    assert "maria.silva@gmail.com" not in result.snippets[0]
+    assert "99999-1234" not in result.snippets[0]
+    assert "Maria Silva" not in result.snippets[0]
+
+
+def test_name_cep_without_number_is_unverified():
+    result = analyze_html("<footer>Loja Exemplo CEP 13560-000</footer>", establishment_name="Loja Exemplo")
+    assert not result.name_cep_match and not result.address_number
+
+
+def test_decompression_limit_is_after_gzip_expansion():
+    with pytest.raises(ValueError, match="descompress"):
+        SiteVerifier.decompress(gzip.compress(b"x" * (2 * 1024 * 1024 + 1)), "gzip")
+
+
+def test_candidate_output_keeps_four_independent_dimensions(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    config = tmp_path / "sources.toml"
+    config.write_text('[sources.site_estabelecimento]\nenabled=true\n', encoding="utf-8")
+    responses = [
+        _Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /"),
+        _Reply(200, {"content-type": "text/html"},
+               b'<footer>CNPJ: 11.222.333/0001-81</footer><a href="/booking">Agende</a>'),
+    ]
+    class Storage:
+        config = type("Config", (), {"cold_remote": "crypt:test"})()
+
+        def put(self, body, **kwargs):
+            return __import__("hashlib").sha256(body).hexdigest()
+
+        def pack(self, group):
+            return []
+
+        def upload_pending(self, **kwargs):
+            return {"verified": [], "failed": [], "errors": {}}
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config,
+                            transport=lambda *args: responses.pop(0), storage=Storage(), min_interval_s=0)
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
+    result = verifier.check_candidate("https://example.com/", establishment_cnpj="11222333000181")
+    assert set(result["observations"]) == {
+        "site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades",
+    }
+    assert result["observations"]["site_titularidade"]["estado"] == "confirmado"
+    assert result["observations"]["site_associacao"]["estado"] == "provavel"
+
+
+def test_full_html_is_gzipped_and_expires_automatically_at_90_days(tmp_path):
+    now = datetime(2026, 12, 3, tzinfo=UTC)
+
+    class Storage:
+        config = type("Config", (), {"cold_remote": "crypt:test"})()
+
+        def __init__(self):
+            self.data = {}
+            self.expired = []
+
+        def put(self, body, *, group, reproducible):
+            digest = __import__("hashlib").sha256(body).hexdigest()
+            self.data[digest] = (body, group)
+            return digest
+
+        def pack(self, group):
+            return [{"id": "pack"}]
+
+        def upload_pending(self, *, group_name):
+            return {"verified": ["pack"], "failed": [], "errors": {}}
+
+        def expire_group(self, group, *, motivo):
+            self.expired.append((group, motivo))
+            return [digest for digest, (_, stored_group) in self.data.items() if stored_group == group]
+
+    state = tmp_path / "fetch.sqlite3"
+    storage = Storage()
+    group, hashes = store_site_html(state, storage, [b"<html>synthetic</html>"], collected_at=now)
+    compressed, _ = storage.data[hashes[0]]
+    assert gzip.decompress(compressed) == b"<html>synthetic</html>"
+    assert expire_site_html(state, storage, now=now + timedelta(days=89)) == []
+    assert expire_site_html(state, storage, now=now + timedelta(days=90)) == hashes
+    assert storage.expired == [(group, "retenção temporária de HTML: 90 dias")]
+
+
+def test_observations_publish_through_temporal_functions_as_app_role(temporal_db):
+    app, _, _, _, _ = temporal_db
+    entity = _entity(app)
+    digest = "a" * 64
+    result = {
+        "content_sha256": digest,
+        "evidence_sha256": "b" * 64,
+        "evidence": b"sanitized fragment",
+        "observations": {
+            name: {"estado": "confirmado", "valor": {"teste": name}}
+            for name in ("site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades")
+        },
+    }
+    record_observations(app, entity, "HTTPS://Example.ORG/?utm_source=first#fragment", result, date(2026, 12, 3))
+    record_observations(app, entity, "https://example.net/", result, date(2026, 12, 3))
+    rows = app.execute(
+        "SELECT atributo, estado, valor->>'url_candidata' AS url FROM observation "
+        "WHERE entity_id=%s AND fonte='site_estabelecimento' ORDER BY atributo, url",
+        (entity,),
+    ).fetchall()
+    assert [row["atributo"] for row in rows] == [
+        "site_associacao", "site_associacao", "site_disponibilidade", "site_disponibilidade",
+        "site_funcionalidades", "site_funcionalidades", "site_titularidade", "site_titularidade",
+    ]
+    assert {row["estado"] for row in rows} == {"confirmado"}
+    assert {row["url"] for row in rows} == {"https://example.org/", "https://example.net/"}
+
+
+def test_redirect_to_private_ip_is_rejected_before_second_request(monkeypatch, tmp_path):
+    requests = []
+
+    class Reply:
+        status = 302
+        headers = {"Location": "http://127.0.0.1/private"}
+        body = b""
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0,
+                             transport=lambda *a: requests.append(a) or Reply())
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"] if host == "example.com" else (_ for _ in ()).throw(ValueError("Destino privado recusado")))
+    with pytest.raises(ValueError, match="privado"):
+        verifier.get("https://example.com/")
+    assert len(requests) == 1
+
+
+def test_robots_disallow_is_respected_on_local_synthetic_server(tmp_path, monkeypatch):
+    hits = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            body = b"User-agent: *\nDisallow: /private"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        validate = SiteVerifier.validate_url
+        monkeypatch.setattr(SiteVerifier, "validate_url", staticmethod(
+            lambda url: __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(url)
+            if "127.0.0.1" in url and __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(url).port == server.server_port
+            else validate(url)))
+        monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["127.0.0.1"])
+        monkeypatch.setattr("ics.site_verifier.is_public_address", lambda address: True)
+        verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0)
+        result = verifier.robots_allowed(f"http://127.0.0.1:{server.server_port}/private")
+        assert result is False
+        assert hits == ["/robots.txt"]
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()
+
+
+def test_total_request_deadline_stops_a_dripping_local_server(tmp_path, monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            try:
+                self.wfile.write(b"1\r\nx\r\n")
+                self.wfile.flush()
+                sleep(0.4)
+                self.wfile.write(b"1\r\ny\r\n0\r\n\r\n")
+            except OSError:
+                pass
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    try:
+        validate = SiteVerifier.validate_url
+        monkeypatch.setattr(SiteVerifier, "validate_url", staticmethod(
+            lambda value: __import__("urllib.parse", fromlist=["urlsplit"]).urlsplit(value)
+            if value.startswith(url) else validate(value)))
+        monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["127.0.0.1"])
+        verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0, timeout_s=0.15)
+        started = monotonic()
+        with pytest.raises(SiteTimeout):
+            verifier.get(url)
+        assert monotonic() - started < 0.4
+    finally:
+        server.shutdown()
+        thread.join()
+        server.server_close()

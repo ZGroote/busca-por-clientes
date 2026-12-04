@@ -235,11 +235,15 @@ def test_default_config_works_outside_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with Fetcher().config_path.open("rb") as config:
         sources = tomllib.load(config)["sources"]
-    assert set(sources) == {"receita_cnpj", "ibge_cnefe", "ibge_geo", "ibge_api", "osm_geofabrik", "common_crawl"}
-    assert {name for name, source in sources.items() if source["enabled"]} == {
-        "receita_cnpj", "ibge_cnefe", "ibge_geo", "osm_geofabrik",
+    assert set(sources) == {
+        "receita_cnpj", "ibge_cnefe", "ibge_geo", "ibge_api", "osm_geofabrik",
+        "common_crawl", "site_estabelecimento", "wikidata",
     }
-    assert all(source["allowed_hosts"] for source in sources.values())
+    assert {name for name, source in sources.items() if source["enabled"]} == {
+        "receita_cnpj", "ibge_cnefe", "ibge_geo", "osm_geofabrik", "wikidata",
+    }
+    assert all(source["allowed_hosts"] for name, source in sources.items() if name != "site_estabelecimento")
+    assert sources["site_estabelecimento"]["enabled"] is False
 
 
 def test_forbidden_host_and_redirect(server, client):

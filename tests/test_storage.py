@@ -53,6 +53,9 @@ class LocalFolderRemote:
         local_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(src, local_dir / src.name)
 
+    def delete_file(self, remote_file: str) -> None:
+        Path(remote_file).unlink(missing_ok=True)
+
 
 def _make_manager(
     tmp_path: Path,
@@ -91,6 +94,29 @@ def test_put_dedup(tmp_path: Path) -> None:
     assert h2 == h1
     assert obj_path.stat().st_mtime_ns == mtime_before
     assert sm.get(h1) == payload
+
+
+def test_expire_site_html_group_removes_verified_hot_and_cold_objects(tmp_path):
+    remote = LocalFolderRemote()
+    sm = _make_manager(tmp_path, remote=remote)
+    group = "evidencia/site_html/20261203T100000-a1b2c3d4"
+    digest = sm.put(b"compressed html", group=group, reproducible=False)
+    pack, = sm.pack(group)
+    assert sm.upload_pending(group_name=group)["verified"] == [pack["id"]]
+    cold_files = list((tmp_path / "cold" / group).iterdir())
+    assert len(cold_files) == 2
+
+    assert sm.expire_group(group, motivo="retenção HTML de 90 dias concluída") == [digest]
+    assert not sm.object_path(digest).exists()
+    assert not list((tmp_path / "cold" / group).glob("*"))
+    with pytest.raises(KeyError):
+        sm.get(digest)
+
+
+def test_expire_group_refuses_anything_outside_site_html(tmp_path):
+    sm = _make_manager(tmp_path)
+    with pytest.raises(ValueError, match="restrita"):
+        sm.expire_group("receita/cnpj", motivo="teste")
 
 
 def test_remove_objeto_local_apenda_auditoria_e_libera_catalogo(tmp_path):
