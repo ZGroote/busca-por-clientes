@@ -2,11 +2,24 @@
 
 Gerente Claude, 2026-12-04. Base: ADR-013 item 7. **Rascunho técnico; não é parecer jurídico.** Recomenda-se revisão por advogado antes do primeiro contato (que é decisão e ato do operador, fora deste projeto).
 
-## 0. Condições antes de coletar
-Nada desta frente coleta contato antes de o operador decidir:
+## 0. Decisões (2026-12-04, via Maestro)
+| Item | Situação |
+|---|---|
+| Retenção de contato: 12 meses | **aprovada** pelo operador |
+| MEI e empresário individual fora da base de contato | **provisória** (Maestro, lado conservador); falta o operador confirmar |
+| Controlador (razão social e CNPJ) | **pendente** com o operador |
+| E-mail do titular | **pendente**; será um e-mail da Conecta, endereço não definido |
+| Formato de saída | o nosso (empresa, empreendimento, 3 dimensões, evidências); conversor para o CRM fica para depois; contrato do conecta-crm é decisão do operador em outro projeto |
+| Evidência do inventário | HTML guardado como no verificador: cifrado (`crypt:evidence`), 90 dias |
+
+**Até haver controlador e e-mail do titular, nenhum contato é coletado.** Universo, empreendimentos e etapas seguem.
+
+## 0.1 Condições antes de coletar contato
+Nenhum contato é coletado antes de o operador definir:
 1. quem é o **controlador** (nome ou razão social e CNPJ da Conecta);
 2. o **canal do titular** (um e-mail dedicado basta para começar);
-3. os prazos de retenção da seção 4 (propostas, não decisões).
+
+(Retenção de contato já aprovada: 12 meses.)
 
 ## 1. O que a lei exige (lido em 2026-12-04)
 Fonte: [Lei 13.709/2018 compilada](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/L13709compilado.htm).
@@ -31,7 +44,7 @@ Identificar **empresas** que lançam imóveis e a situação de seus empreendime
 | Site, telefone comercial, e-mail **do domínio da empresa**, formulário | sim, um canal basta | publicados pela própria empresa, com URL e data |
 | E-mail cadastral da Receita | só se for do domínio da empresa | provedor gratuito fica fora |
 | Nome, cargo, perfil ou telefone de funcionário | **não** | removido antes de gravar, inclusive nos trechos de evidência |
-| Empresário individual e MEI | **fora da base de contato** (proposta) | razão social é o nome da pessoa (às vezes com CPF); canais costumam ser pessoais. Contar no universo, sem contato |
+| Empresário individual e MEI | **fora da base de contato** (provisório) | razão social é o nome da pessoa (às vezes com CPF); canais costumam ser pessoais. Contar no universo, sem contato |
 
 Alternativas menos invasivas já adotadas: só fontes públicas e corporativas; nenhum enriquecimento comprado; nada de redes sociais de pessoas.
 
@@ -54,10 +67,10 @@ Legítimo interesse **adequado** para a finalidade 2.1, **condicionado** às sal
 - **CRM:** o operador precisa aplicar o mesmo pedido no conecta-crm (fora deste projeto). A exportação deve enviar a lista de chaves suprimidas, se o contrato permitir (hoje **não tem campo**).
 - **Testes mínimos quando implementar:** reimportação não reinsere; banco recriado não reinsere; exportação filtra; sem segredo, recusa.
 
-## 4. Retenção (propostas para o operador decidir)
-| Dado | Prazo proposto |
+## 4. Retenção
+| Dado | Prazo |
 |---|---|
-| Contatos | 12 meses sem reconfirmação na fonte; depois apagar |
+| Contatos | **12 meses** sem reconfirmação na fonte; depois apagar (aprovado) |
 | HTML bruto de site | 90 dias (como na ADR-012) |
 | Trechos de evidência | enquanto a afirmação valer, sem dado pessoal |
 | Histórico econômico (CNPJ, empreendimento, etapa) | mantido, separado dos contatos |
@@ -71,7 +84,7 @@ Legítimo interesse **adequado** para a finalidade 2.1, **condicionado** às sal
 > **Fontes:** cadastro CNPJ da Receita Federal, dados abertos de licenciamento e o site da empresa.
 > **Base legal:** legítimo interesse (art. 7º, IX, da Lei 13.709/2018).
 > **Compartilhamento:** não vendemos nem cedemos os dados; usamos serviços de armazenamento para guardá-los.
-> **Prazo:** contatos por até [12 meses] sem reconfirmação.
+> **Prazo:** contatos por até 12 meses sem reconfirmação.
 > **Seus direitos (art. 18):** confirmar e acessar, corrigir, pedir bloqueio ou eliminação, opor-se. Escreva para [e-mail]; atendemos sem custo e não voltamos a incluir quem pediu para sair. Você também pode reclamar à ANPD.
 
 Todo primeiro contato do operador deve dizer a origem do dado, linkar o aviso e oferecer a saída.
