@@ -484,3 +484,73 @@ def test_cinco_paginas_do_config_e_servicos_antes_de_termos_com_cnpj(tmp_path, m
     monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
     verifier.check_candidate("https://loja.example.com.br/")
     assert asked[1:] == expected
+
+
+def test_every_site_verifier_limit_is_configured_and_explicit_arguments_win(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    config = tmp_path / "sources.toml"
+    config.write_text('''[sources.site_estabelecimento]
+enabled = true
+max_pages = 1
+min_interval_s = 0.25
+timeout_s = 7
+max_decompressed_bytes = 4
+max_redirects = 1
+user_agent = "ExampleBot/9"
+''', encoding="utf-8")
+    delays = []
+    monkeypatch.setattr("ics.site_verifier.clock.sleep", delays.append)
+    verifier = SiteVerifier(state_path=tmp_path / "configured.sqlite", config_path=config)
+    assert (verifier.max_pages, verifier.min_interval_s, verifier.timeout_s,
+            verifier.max_decompressed_bytes, verifier.max_redirects, verifier.user_agent) == (
+                1, 0.25, 7, 4, 1, "ExampleBot/9")
+
+    token = verifier._reserve("interval.example", page=False)
+    verifier._release("interval.example", token)
+    verifier._reserve("interval.example", page=False)
+    assert delays and 0 < delays[-1] <= 0.25
+
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda *_: ["93.184.216.34"])
+    requests = []
+    verifier.transport = lambda url, address, timeout, user_agent: (
+        requests.append((timeout, user_agent)) or _Reply(200, {}, b"ok"))
+    verifier.get("https://pages.example/")
+    assert requests == [(7, "ExampleBot/9")]
+    with pytest.raises(SiteBlocked, match="Limite de 1 páginas"):
+        verifier.get("https://pages.example/second")
+    with pytest.raises(SiteTooLarge):
+        verifier.decompress(gzip.compress(b"12345"), "gzip", verifier.max_decompressed_bytes)
+
+    redirecting = SiteVerifier(state_path=tmp_path / "redirect.sqlite", config_path=config,
+                               min_interval_s=0, transport=lambda *_: _Reply(302, {"location": "/again"}, b""))
+    redirecting.robots_block_reason = lambda _url: None
+    with pytest.raises(SiteBlocked, match="acima de 1 saltos"):
+        redirecting.get("https://redirect.example/")
+
+    seen_agents = []
+    monkeypatch.setattr(verifier, "get", lambda *_args, **_kwargs:
+                        _Reply(200, {}, b"User-agent: *\nAllow: /"))
+    monkeypatch.setattr("ics.site_verifier.RobotFileParser.can_fetch",
+                        lambda parser, agent, _url: seen_agents.append(agent) or True)
+    assert verifier.robots_block_reason("https://pages.example/path") is None
+    assert seen_agents == ["ExampleBot/9"]
+
+    overridden = SiteVerifier(state_path=tmp_path / "overridden.sqlite", config_path=config,
+                               max_pages=5, min_interval_s=0, timeout_s=3,
+                               max_decompressed_bytes=100, max_redirects=0, user_agent="Explicit/1")
+    assert (overridden.max_pages, overridden.min_interval_s, overridden.timeout_s,
+            overridden.max_decompressed_bytes, overridden.max_redirects, overridden.user_agent) == (
+                5, 0, 3, 100, 0, "Explicit/1")
+
+
+def test_verifier_keeps_conservative_defaults_when_config_or_fields_are_missing(tmp_path):
+    missing = SiteVerifier(state_path=tmp_path / "missing.sqlite", config_path=tmp_path / "missing.toml")
+    partial_config = tmp_path / "partial.toml"
+    partial_config.write_text("[sources.site_estabelecimento]\nenabled = true\n", encoding="utf-8")
+    partial = SiteVerifier(state_path=tmp_path / "partial.sqlite", config_path=partial_config)
+    for verifier in (missing, partial):
+        assert (verifier.max_pages, verifier.min_interval_s, verifier.timeout_s,
+                verifier.max_decompressed_bytes, verifier.max_redirects, verifier.user_agent) == (
+                    3, 10, 20, 2 * 1024 * 1024, 3, "ICS/0.0.1")
+    assert not missing.enabled and partial.enabled

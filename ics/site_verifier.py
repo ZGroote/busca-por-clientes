@@ -48,12 +48,29 @@ SITE_PLATFORMS = ROOT / "config" / "site_platforms.toml"
 PROTOCOLS = ROOT / "config" / "protocolos.toml"
 
 
-def _configured_max_pages(path):
+def _configured(path):
+    defaults = {"enabled": False, "max_pages": 3, "min_interval_s": 10, "timeout_s": 20,
+                "max_decompressed_bytes": MAX_DECOMPRESSED, "max_redirects": 3,
+                "user_agent": "ICS/0.0.1"}
     try:
         with Path(path).open("rb") as file:
-            return int(tomllib.load(file)["sources"][SOURCE]["max_pages"])
-    except (OSError, KeyError, ValueError):
-        return 3  # sem configuração válida fica o limite mais conservador
+            config = tomllib.load(file)["sources"][SOURCE]
+    except (OSError, KeyError, TypeError, UnicodeError, tomllib.TOMLDecodeError):
+        return defaults
+    if not isinstance(config, dict):
+        return defaults
+    result = dict(defaults)
+    for name in ("max_pages", "timeout_s", "max_decompressed_bytes", "max_redirects"):
+        value = config.get(name)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= (0 if name == "max_redirects" else 1):
+            result[name] = value
+    value = config.get("min_interval_s")
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+        result["min_interval_s"] = value
+    if isinstance(config.get("user_agent"), str) and config["user_agent"].strip():
+        result["user_agent"] = config["user_agent"]
+    result["enabled"] = config.get("enabled") is True
+    return result
 
 
 class SiteVerificationError(RuntimeError):
@@ -426,7 +443,7 @@ class _Reply:
     body: bytes
 
 
-def _request_pinned(url: str, address: str, timeout: float) -> _Reply:
+def _request_pinned(url: str, address: str, timeout: float, user_agent="ICS/0.0.1") -> _Reply:
     parsed = urlsplit(url)
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
@@ -459,7 +476,7 @@ def _request_pinned(url: str, address: str, timeout: float) -> _Reply:
     watchdog.daemon = True
     watchdog.start()
     try:
-        connection.request("GET", path, headers={"Host": parsed.netloc, "User-Agent": "ICS/0.0.1", "Accept-Encoding": "gzip, deflate"})
+        connection.request("GET", path, headers={"Host": parsed.netloc, "User-Agent": user_agent, "Accept-Encoding": "gzip, deflate"})
         reply = connection.getresponse()
         active_reply[0] = reply
         raw = bytearray()
@@ -486,18 +503,23 @@ def _request_pinned(url: str, address: str, timeout: float) -> _Reply:
 
 class SiteVerifier:
     def __init__(self, *, state_path=Path(r"C:\ics\state\fetch.sqlite3"), storage=None,
-                 transport=None, max_pages=None, min_interval_s=10, timeout_s=20,
+                 transport=None, max_pages=None, min_interval_s=None, timeout_s=None,
+                 max_decompressed_bytes=None, max_redirects=None, user_agent=None,
                  config_path=ROOT / "config" / "sources.toml",
                  platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
         self.state_path = Path(state_path)
         self.storage = storage
         self.transport = transport or _request_pinned
-        if max_pages is None:
-            max_pages = _configured_max_pages(config_path)
-        self.max_pages = max_pages
-        self.min_interval_s = min_interval_s
-        self.timeout_s = timeout_s
         self.config_path = Path(config_path)
+        configured = _configured(self.config_path)
+        self.enabled = configured["enabled"]
+        self.max_pages = configured["max_pages"] if max_pages is None else max_pages
+        self.min_interval_s = configured["min_interval_s"] if min_interval_s is None else min_interval_s
+        self.timeout_s = configured["timeout_s"] if timeout_s is None else timeout_s
+        self.max_decompressed_bytes = (configured["max_decompressed_bytes"]
+                                       if max_decompressed_bytes is None else max_decompressed_bytes)
+        self.max_redirects = configured["max_redirects"] if max_redirects is None else max_redirects
+        self.user_agent = configured["user_agent"] if user_agent is None else user_agent
         self.platforms_path = Path(platforms_path)
         self.protocols_path = Path(protocols_path)
         self.psl = PSL
@@ -516,7 +538,7 @@ class SiteVerifier:
             raise ValueError(f"URL inválida: somente HTTP(S), sem credenciais, nas portas 80/443: {url}") from error
 
     @staticmethod
-    def decompress(body: bytes, encoding: str | None) -> bytes:
+    def decompress(body: bytes, encoding: str | None, max_bytes=MAX_DECOMPRESSED) -> bytes:
         encoding = (encoding or "identity").lower().strip()
         try:
             if encoding == "identity":
@@ -524,17 +546,17 @@ class SiteVerifier:
             elif encoding in ("gzip", "deflate"):
                 window = 16 + zlib.MAX_WBITS if encoding == "gzip" else zlib.MAX_WBITS
                 decoder = zlib.decompressobj(window)
-                result = decoder.decompress(body, MAX_DECOMPRESSED + 1)
-                if len(result) > MAX_DECOMPRESSED or decoder.unconsumed_tail:
+                result = decoder.decompress(body, max_bytes + 1)
+                if len(result) > max_bytes or decoder.unconsumed_tail:
                     raise SiteTooLarge("limite_2mb")
-                result += decoder.flush(MAX_DECOMPRESSED + 1 - len(result))
+                result += decoder.flush(max_bytes + 1 - len(result))
                 if not decoder.eof or decoder.unused_data:
                     raise ValueError("Corpo comprimido inválido ou concatenado")
             else:
                 raise ValueError("Codificação não suportada")
         except zlib.error as error:
             raise ValueError("Corpo comprimido inválido") from error
-        if len(result) > MAX_DECOMPRESSED:
+        if len(result) > max_bytes:
             raise SiteTooLarge("limite_2mb")
         return result
 
@@ -573,7 +595,7 @@ class SiteVerifier:
         addresses = resolve_public(parsed.hostname, port)
         token = self._reserve(domain, page=page)
         try:
-            reply = self.transport(url, addresses[0], self.timeout_s)
+            reply = self.transport(url, addresses[0], self.timeout_s, self.user_agent)
         finally:
             self._release(domain, token)
         if reply.status in (401, 403, 429):
@@ -595,8 +617,8 @@ class SiteVerifier:
             if not isinstance(reply, _Redirect):
                 return reply
             redirects += 1
-            if redirects > 3 or not reply.location:
-                raise SiteBlocked("Redirecionamento inválido ou acima de 3 saltos")
+            if redirects > self.max_redirects or not reply.location:
+                raise SiteBlocked(f"Redirecionamento inválido ou acima de {self.max_redirects} saltos")
             target = urljoin(current, reply.location)
             target_parsed = self.validate_url(target)
             resolve_public(target_parsed.hostname, target_parsed.port or (443 if target_parsed.scheme == "https" else 80))
@@ -620,16 +642,11 @@ class SiteVerifier:
         if response.status < 200 or response.status >= 400:
             return "robots_indisponivel"
         rules.parse(response.body.decode("utf-8", "replace").splitlines())
-        return None if rules.can_fetch("ICS/0.0.1", url) else "robots_disallow"
+        return None if rules.can_fetch(self.user_agent, url) else "robots_disallow"
 
     def check_candidate(self, url, *, establishment_name="", establishment_cnpj="",
                         establishment_cep="", establishment_number="", segment=None):
-        try:
-            with self.config_path.open("rb") as file:
-                enabled = tomllib.load(file)["sources"][SOURCE]["enabled"]
-        except (OSError, KeyError, ValueError) as error:
-            raise SiteBlocked("Fonte site_estabelecimento sem configuração válida") from error
-        if enabled is not True:
+        if not self.enabled:
             raise SiteBlocked("Fonte site_estabelecimento desabilitada até aprovação do piloto")
         storage = self.storage or _configured_storage()
         collected_at = datetime.now(UTC)
@@ -639,7 +656,7 @@ class SiteVerifier:
         reply = self.get(url)
         if reply.status == 404:
             raise SiteUnavailable("Página não encontrada: HTTP 404")
-        body = self.decompress(reply.body, reply.headers.get("content-encoding"))
+        body = self.decompress(reply.body, reply.headers.get("content-encoding"), self.max_decompressed_bytes)
         content_type = reply.headers.get("content-type", "").lower()
         html = body.decode("utf-8", "replace")
         if requires_javascript(html):
@@ -682,7 +699,8 @@ class SiteVerifier:
                 visited.add(target)
                 if self.robots_allowed(target):
                     page = self.get(target)
-                    page_body = self.decompress(page.body, page.headers.get("content-encoding"))
+                    page_body = self.decompress(page.body, page.headers.get("content-encoding"),
+                                                self.max_decompressed_bytes)
                     page_bodies.append(page_body)
                     analyses.append(analyse(page_body.decode("utf-8", "replace"), target))
                     read_urls.append(target)
