@@ -231,10 +231,14 @@ class Fetcher:
             db.execute("""
                 CREATE TABLE IF NOT EXISTS requests (source_id TEXT NOT NULL, started REAL NOT NULL)
             """)
+            db.execute("""CREATE TABLE IF NOT EXISTS manual_exceptions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, source_id TEXT NOT NULL, url TEXT NOT NULL,
+                reason TEXT NOT NULL, authorized_at REAL NOT NULL, used_at REAL, request_started REAL
+            )""")
             db.execute("CREATE INDEX IF NOT EXISTS request_times ON requests(source_id, started)")
             yield db
 
-    def _reserve(self, source_id, config, earliest):
+    def _reserve(self, source_id, config, earliest, *, url=None, manual_exception_id=None):
         deadline = time() + config["max_wait_s"]
         while True:
             with self._state() as db:
@@ -245,10 +249,21 @@ class Fetcher:
                 if suspended:
                     raise SourceSuspended(f"{source_id}: {suspended}")
 
+                exception = None
+                if manual_exception_id is not None:
+                    exception = db.execute(
+                        "SELECT source_id, url, used_at FROM manual_exceptions WHERE id = ?",
+                        (manual_exception_id,),
+                    ).fetchone()
+                    if not exception or exception != (source_id, url, None):
+                        raise FetchError("Exceção manual inválida, usada ou destinada a outra URL")
+
                 now = time()
                 ready_at = max(ready_at, earliest, last_at + config["min_interval_s"])
                 db.execute("DELETE FROM requests WHERE source_id = ? AND started <= ?", (source_id, now - 86400))
                 for key, window in (("rpm", 60), ("rph", 3600), ("rpd", 86400)):
+                    if key == "rpd" and exception:
+                        continue
                     threshold = db.execute(
                         """SELECT started FROM requests WHERE source_id = ? AND started > ?
                            ORDER BY started DESC LIMIT 1 OFFSET ?""",
@@ -258,6 +273,9 @@ class Fetcher:
                         ready_at = max(ready_at, threshold[0] + window)
                 if ready_at <= now:
                     db.execute("INSERT INTO requests VALUES (?, ?)", (source_id, now))
+                    if exception:
+                        db.execute("UPDATE manual_exceptions SET used_at = ?, request_started = ? WHERE id = ?",
+                                   (now, now, manual_exception_id))
                     db.execute(
                         "UPDATE sources SET requests = requests + 1, last_at = ? WHERE id = ?",
                         (now, source_id),
@@ -324,11 +342,13 @@ class Fetcher:
             raise FetchError(f"Falha ao guardar evidência de {source_id}") from error
         return digest
 
-    def _attempts(self, source_id, config, method):
+    def _attempts(self, source_id, config, method, *, url=None, manual_exception_id=None):
         retries = config["max_retries"] if method in ("GET", "HEAD", "OPTIONS") else 0
         earliest = 0
         for attempt in range(retries + 1):
-            self._reserve(source_id, config, earliest)
+            self._reserve(source_id, config, earliest, url=url,
+                          manual_exception_id=manual_exception_id)
+            manual_exception_id = None
             yield attempt == retries
             earliest = time() + 2.0 ** min(attempt, 8) + uniform(0, 0.25)
 
@@ -391,13 +411,28 @@ class Fetcher:
         with self._response(source_id, config, request, attempts) as (reply, body, _, at, _, digest):
             return Response(reply.code, reply.headers, body, digest, at)
 
+    def authorize_manual_exception(self, source_id, url, reason):
+        """Authorizes one auditable request that bypasses only the daily limit."""
+        reason = reason.strip() if isinstance(reason, str) else ""
+        if not reason:
+            raise FetchError("Informe o motivo da exceção manual")
+        config = self._source(source_id)
+        _check_host(url, config)
+        with self._state() as db:
+            cursor = db.execute(
+                "INSERT INTO manual_exceptions(source_id,url,reason,authorized_at) VALUES (?,?,?,?)",
+                (source_id, url, reason, time()),
+            )
+            return cursor.lastrowid
+
     @contextmanager
-    def fetch_stream(self, source_id, url):
+    def fetch_stream(self, source_id, url, *, manual_exception_id=None):
         """Entrega blocos e publica sha256 e tamanho após esgotar o iterável."""
         config = self._source(source_id)
         _check_host(url, config)
         response = StreamResponse()
-        with closing(self._stream(source_id, config, url, response)) as response._blocks:
+        with closing(self._stream(source_id, config, url, response,
+                                  manual_exception_id=manual_exception_id)) as response._blocks:
             yield response
 
     def verify_site(self, url, *, establishment_name="", establishment_cnpj="",
@@ -411,8 +446,9 @@ class Fetcher:
                                        establishment_cep=establishment_cep,
                                        establishment_number=establishment_number)
 
-    def _stream(self, source_id, config, url, response):
-        attempts = self._attempts(source_id, config, "GET")
+    def _stream(self, source_id, config, url, response, *, manual_exception_id=None):
+        attempts = self._attempts(source_id, config, "GET", url=url,
+                                  manual_exception_id=manual_exception_id)
         headers = {"User-Agent": config["user_agent"], "Accept-Encoding": "identity"}
         offset = 0
         total = validator = None
@@ -511,8 +547,8 @@ def fetch(source_id, url, *, method="GET"):
     return _default.fetch(source_id, url, method=method)
 
 
-def fetch_stream(source_id, url):
-    return _default.fetch_stream(source_id, url)
+def fetch_stream(source_id, url, *, manual_exception_id=None):
+    return _default.fetch_stream(source_id, url, manual_exception_id=manual_exception_id)
 
 
 def stats():

@@ -330,6 +330,38 @@ def test_stream_only_publishes_evidence_after_consumption(server, client, clock)
     assert fetcher.stats()["test"]["bytes"] == len(first) + len(body)
 
 
+def test_manual_exception_bypasses_only_daily_limit_once(server, client, clock):
+    url, replies, requests = server
+    fetcher, _ = client
+    fetcher.config_path.write_text(
+        fetcher.config_path.read_text(encoding="utf-8").replace("rpd = 6000", "rpd = 1"),
+        encoding="utf-8",
+    )
+    replies.extend([(200, {"Content-Length": "3"}, b"old", 0),
+                    (200, {"Content-Length": "3"}, b"new", 0)])
+    with fetcher.fetch_stream("test", url) as stream:
+        assert b"".join(stream) == b"old"
+    reason = "tentativa anterior 0 bytes, autorizada pelo Maestro"
+    exception_id = fetcher.authorize_manual_exception("test", url, reason)
+    with fetcher.fetch_stream("test", url, manual_exception_id=exception_id) as stream:
+        assert b"".join(stream) == b"new"
+    assert len(requests) == 2
+    first, second = reservations(fetcher)
+    assert second == pytest.approx(first + 0.12)
+    with closing(connect(fetcher.state_path)) as db:
+        source, target, recorded_reason, authorized, used, request_at = db.execute(
+            "SELECT source_id,url,reason,authorized_at,used_at,request_started "
+            "FROM manual_exceptions WHERE id=?", (exception_id,),
+        ).fetchone()
+        assert (source, target, recorded_reason) == ("test", url, reason)
+        assert authorized == 100_000
+        assert used == request_at == second
+    with pytest.raises(FetchError, match="Exceção manual inválida"):
+        with fetcher.fetch_stream("test", url, manual_exception_id=exception_id) as stream:
+            list(stream)
+    assert len(requests) == 2
+
+
 @pytest.mark.parametrize(("key", "tag"), [
     ("ETag", '"v1"'), ("Last-Modified", "Wed, 02 Dec 2026 00:00:00 GMT"),
 ])

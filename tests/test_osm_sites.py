@@ -1,10 +1,11 @@
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 import uuid
 
 import osmium
 import pytest
 from psycopg import sql
+from psycopg.rows import tuple_row
 from psycopg.types.json import Jsonb
 
 import ics.osm_sites as module
@@ -117,15 +118,27 @@ def test_postgres_integration_as_app_publishes_probable_candidate(cluster, tmp_p
     try:
         with connect(database, "dev_owner") as owner:
             root = Path(__file__).resolve().parents[1]
-            for migration in [*(root / "db" / "migrations").glob("020[0-2]_*.sql"),
+            for migration in [root / "db" / "pendentes" / "0105_r12_referencia.sql",
+                              *(root / "db" / "migrations").glob("020[0-2]_*.sql"),
                               root / "db" / "pendentes" / "0203_osm_poi.sql"]:
                 owner.execute(migration.read_text(encoding="utf-8"), prepare=False)
         with connect(database, "dev_app") as app:
             _config(app, tmp_path, load_config, authority=(RECEITA, "geocode_cnefe", "osm_geofabrik"))
+            (tmp_path / "freshness.toml").write_text(
+                "[prazo_dias]\ndefault = 1000\nendereco = 1000\n", encoding="utf-8")
+            load_config(app, resolution_path=tmp_path / "resolution.toml",
+                        freshness_path=tmp_path / "freshness.toml")
             entity = _entity(app)
-            _record(app, entity, _address("Rua Teste"), JAN, attr="endereco")
-            _record(app, entity, "Mercado São Carlos", JAN, attr="nome_fantasia")
-            _record(app, entity, "supermercados", JAN, attr="segmento")
+            from ics.importers.cnpj import establishment_facts, register_facts
+            cnpj_row = [""] * 28
+            cnpj_row[0], cnpj_row[3], cnpj_row[4] = "AB12CD34000199", "1", "Mercado São Carlos"
+            cnpj_row[5], cnpj_row[6], cnpj_row[10] = "02", "20260101", "20260101"
+            cnpj_row[11], cnpj_row[12] = "4711302", ""
+            cnpj_row[13:21] = ["Rua", "Teste", "10", "", "Centro", "13560000", "SP", "7079"]
+            cnpj_run = _run(app, RECEITA)
+            with app.cursor(row_factory=tuple_row) as cur:
+                register_facts(cur, list(establishment_facts(cnpj_row, entity, None, DIGEST)), JAN, cnpj_run)
+            app.execute("SELECT publicar_lote(%s)", (cnpj_run,))
             address = app.execute(
                 "SELECT id FROM observation WHERE entity_id=%s AND atributo='endereco' ORDER BY id DESC LIMIT 1",
                 (entity,),
@@ -141,6 +154,9 @@ def test_postgres_integration_as_app_publishes_probable_candidate(cluster, tmp_p
                 (entity, JAN, geo_run, DIGEST, address),
             )
             app.execute("SELECT publicar_lote(%s)", (geo_run,))
+            from ics.osm_sites import _current_establishments
+            establishments = _current_establishments(app, datetime.now(timezone.utc))
+            assert next(row for row in establishments if row["entity_id"] == entity)["nome_fantasia"] == "Mercado São Carlos"
 
             class Storage:
                 def put(self, data, *, group, reproducible):

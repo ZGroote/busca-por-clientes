@@ -60,6 +60,12 @@ class SiteDNSNotFound(SiteVerificationError):
 
 
 class SiteBlocked(SiteVerificationError):
+    def __init__(self, message, *, reason_code=None):
+        self.reason_code = reason_code
+        super().__init__(message)
+
+
+class SiteTooLarge(SiteVerificationError):
     pass
 
 
@@ -389,7 +395,7 @@ class SiteVerifier:
                 decoder = zlib.decompressobj(window)
                 result = decoder.decompress(body, MAX_DECOMPRESSED + 1)
                 if len(result) > MAX_DECOMPRESSED or decoder.unconsumed_tail:
-                    raise ValueError("Limite de 2 MB após descompressão excedido")
+                    raise SiteTooLarge("limite_2mb")
                 result += decoder.flush(MAX_DECOMPRESSED + 1 - len(result))
                 if not decoder.eof or decoder.unused_data:
                     raise ValueError("Corpo comprimido inválido ou concatenado")
@@ -398,7 +404,7 @@ class SiteVerifier:
         except zlib.error as error:
             raise ValueError("Corpo comprimido inválido") from error
         if len(result) > MAX_DECOMPRESSED:
-            raise ValueError("Limite de 2 MB após descompressão excedido")
+            raise SiteTooLarge("limite_2mb")
         return result
 
     def _reserve(self, domain, *, page=False):
@@ -440,7 +446,7 @@ class SiteVerifier:
         finally:
             self._release(domain, token)
         if reply.status in (401, 403, 429):
-            raise SiteBlocked(f"Acesso bloqueado: HTTP {reply.status}")
+            raise SiteBlocked(f"Acesso bloqueado: HTTP {reply.status}", reason_code="http_bloqueado")
         if 300 <= reply.status < 400:
             return _Redirect(reply.headers.get("location", reply.headers.get("Location", "")))
         if reply.status >= 500:
@@ -463,24 +469,27 @@ class SiteVerifier:
             target = urljoin(current, reply.location)
             target_parsed = self.validate_url(target)
             resolve_public(target_parsed.hostname, target_parsed.port or (443 if target_parsed.scheme == "https" else 80))
-            if check_redirect_robots and not self.robots_allowed(target):
-                raise SiteBlocked("robots.txt impede o redirecionamento")
+            if check_redirect_robots and (reason := self.robots_block_reason(target)):
+                raise SiteBlocked("robots.txt impede o redirecionamento", reason_code=reason)
             current = target
             domain = registrable_domain(target_parsed.hostname)
 
     def robots_allowed(self, url):
+        return self.robots_block_reason(url) is None
+
+    def robots_block_reason(self, url):
         parsed = self.validate_url(url)
         robots = urlunsplit((parsed.scheme, parsed.netloc, "/robots.txt", "", ""))
         try:
             response = self.get(robots, page=False, check_redirect_robots=False)
         except SiteVerificationError:
-            return False
+            return "robots_indisponivel"
         rules = RobotFileParser()
         rules.set_url(robots)
-        if response.status == 404:
-            return True
+        if response.status < 200 or response.status >= 400:
+            return "robots_indisponivel"
         rules.parse(response.body.decode("utf-8", "replace").splitlines())
-        return rules.can_fetch("ICS/0.0.1", url)
+        return None if rules.can_fetch("ICS/0.0.1", url) else "robots_disallow"
 
     def check_candidate(self, url, *, establishment_name="", establishment_cnpj="",
                         establishment_cep="", establishment_number=""):
@@ -494,8 +503,8 @@ class SiteVerifier:
         storage = self.storage or _configured_storage()
         collected_at = datetime.now(UTC)
         expire_site_html(self.state_path, storage, now=collected_at)
-        if not self.robots_allowed(url):
-            raise SiteBlocked("robots.txt impede a coleta ou não pôde ser consultado")
+        if reason := self.robots_block_reason(url):
+            raise SiteBlocked("robots.txt impede a coleta ou não pôde ser consultado", reason_code=reason)
         reply = self.get(url)
         if reply.status == 404:
             raise SiteUnavailable("Página não encontrada: HTTP 404")
@@ -591,11 +600,17 @@ class SiteVerifier:
                 failure = type(error).__name__
                 state = "nao_localizado" if isinstance(error, SiteDNSNotFound) else "nao_verificado"
                 results.append({"candidate": url, "failure": failure, "detail": str(error),
+                                **({"reason_code": error.reason_code} if isinstance(error, SiteBlocked)
+                                   and error.reason_code else {}),
                                 "observations": {
                                     "site_disponibilidade": {"estado": state,
-                                        "valor": {"falha": failure}},
+                                        "valor": {"falha": failure,
+                                                  **({"motivo": error.reason_code} if isinstance(error, SiteBlocked)
+                                                     and error.reason_code else {})}},
                                     **{name: {"estado": "nao_verificado",
-                                              "valor": {"falha": failure}}
+                                              "valor": {"falha": failure,
+                                                        **({"motivo": error.reason_code} if isinstance(error, SiteBlocked)
+                                                           and error.reason_code else {})}}
                                        for name in ("site_titularidade", "site_associacao", "site_funcionalidades")},
                                 }})
         return results

@@ -12,7 +12,8 @@ from time import monotonic, sleep
 
 from test_schema_temporal import cluster, db as temporal_db, _entity
 
-from ics.site_verifier import (SiteBlocked, SiteTimeout, SiteVerifier, analyze_html, expire_site_html,
+from ics.site_verifier import (SiteBlocked, SiteTimeout, SiteTooLarge, SiteUnavailable, SiteVerifier,
+                               analyze_html, expire_site_html,
                                is_public_address, record_observations, registrable_domain,
                                store_site_html, requires_javascript)
 
@@ -65,6 +66,20 @@ def test_candidate_failures_remain_independent_and_emit_all_dimensions(tmp_path,
         "site_disponibilidade", "site_titularidade", "site_associacao", "site_funcionalidades",
     }
     assert results[1]["result"]["observations"]["site_disponibilidade"]["estado"] == "confirmado"
+
+
+@pytest.mark.parametrize("reason", ["robots_disallow", "robots_indisponivel", "http_bloqueado"])
+def test_candidate_failures_preserve_block_reason_on_all_dimensions(tmp_path, monkeypatch, reason):
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
+
+    def check(_url, **_kwargs):
+        raise SiteBlocked("abstenção", reason_code=reason)
+
+    monkeypatch.setattr(verifier, "check_candidate", check)
+    result = verifier.check_candidates(["https://example.com/"])[0]
+    assert result["reason_code"] == reason
+    assert all(fact["valor"]["motivo"] == reason
+               for fact in result["observations"].values())
 
 
 def test_maestro_probe_rejects_payment_cnpj_reserved_word_and_unmatched_address():
@@ -144,8 +159,44 @@ def test_name_cep_without_number_is_unverified():
 
 
 def test_decompression_limit_is_after_gzip_expansion():
-    with pytest.raises(ValueError, match="descompress"):
+    with pytest.raises(SiteTooLarge, match="limite_2mb"):
         SiteVerifier.decompress(gzip.compress(b"x" * (2 * 1024 * 1024 + 1)), "gzip")
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
+def test_robots_http_errors_are_unavailable_not_allowed(tmp_path, monkeypatch, status):
+    from ics.site_verifier import _Reply
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
+    monkeypatch.setattr(verifier, "get", lambda *_args, **_kwargs: _Reply(status, {}, b""))
+    assert verifier.robots_block_reason("https://example.com/private") == "robots_indisponivel"
+    assert not verifier.robots_allowed("https://example.com/private")
+
+
+def test_robots_disallow_and_http_block_have_distinct_reasons(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0)
+    monkeypatch.setattr(verifier, "get", lambda *_args, **_kwargs:
+                        _Reply(200, {}, b"User-agent: *\nDisallow: /private"))
+    assert verifier.robots_block_reason("https://example.com/private") == "robots_disallow"
+    monkeypatch.delattr(verifier, "get")
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda *_args: ["93.184.216.34"])
+    monkeypatch.setattr(verifier, "transport", lambda *_args: _Reply(403, {}, b""))
+    with pytest.raises(SiteBlocked) as error:
+        verifier.get("https://example.com/")
+    assert error.value.reason_code == "http_bloqueado"
+
+
+def test_robots_fetch_error_is_fail_closed_and_typed_unavailable(tmp_path, monkeypatch):
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite")
+
+    def fail(*_args, **_kwargs):
+        raise SiteUnavailable("transport down")
+
+    monkeypatch.setattr(verifier, "get", fail)
+    assert verifier.robots_block_reason("https://example.com/") == "robots_indisponivel"
+    assert not verifier.robots_allowed("https://example.com/")
 
 
 def test_candidate_output_keeps_four_independent_dimensions(tmp_path, monkeypatch):

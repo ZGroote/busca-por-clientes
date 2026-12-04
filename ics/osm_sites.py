@@ -355,24 +355,20 @@ def _current_establishments(conn, known_at: datetime):
                   max(state.valor->>'tipo_logradouro') FILTER (WHERE state.atributo='endereco') AS tipo_logradouro,
                   max(state.valor->>'numero') FILTER (WHERE state.atributo='endereco') AS numero,
                   max(state.valor->>'cep') FILTER (WHERE state.atributo='endereco') AS cep,
-                  max(state.valor->>'nome') FILTER (WHERE state.atributo='nome_fantasia') AS nome_fantasia,
-                  max(state.valor->>'nome') FILTER (WHERE state.atributo='razao_social') AS razao_social,
+                  max(state.valor #>> '{}') FILTER (WHERE state.atributo='nome_fantasia') AS nome_fantasia,
+                  max(state.valor #>> '{}') FILTER (WHERE state.atributo='razao_social') AS razao_social,
                   max(state.valor #>> '{}') FILTER (WHERE state.atributo='segmento') AS segmento,
                   max(ST_X(obs.valor_geom)) FILTER (WHERE state.atributo='geo') AS lon,
                   max(ST_Y(obs.valor_geom)) FILTER (WHERE state.atributo='geo') AS lat
-           FROM public.estado_em(current_date, %s) state
+           FROM public.estado_em(current_date, %s, NULL, NULL,
+                 ARRAY['endereco','nome_fantasia','razao_social','segmento','geo']::text[]) state
            JOIN public.entity entity ON entity.id=state.entity_id
            LEFT JOIN public.observation obs ON obs.id=state.observation_id
            WHERE entity.tipo='estabelecimento_cadastral'
-             AND state.atributo IN ('endereco','nome_fantasia','razao_social','segmento','geo')
-             AND EXISTS (
-                 SELECT 1 FROM public.estado_em(current_date, %s) address
-                 WHERE address.entity_id=state.entity_id AND address.atributo='endereco'
-                   AND address.valor->>'municipio'='7079'
-             )
            GROUP BY state.entity_id, entity.chave_natural
-           HAVING bool_or(obs.valor_geom IS NOT NULL) FILTER (WHERE state.atributo='geo')""",
-            (known_at, known_at),
+           HAVING bool_or(state.atributo='endereco' AND state.valor->>'municipio'='7079')
+              AND bool_or(obs.valor_geom IS NOT NULL) FILTER (WHERE state.atributo='geo')""",
+            (known_at,),
         ).fetchall()
     establishments = []
     for row in rows:
@@ -520,9 +516,11 @@ def store_and_import(records, *, digest, source_bytes, run_date, source_url, bbo
             "matches_by_status": totals, "matches_by_level": levels, "validation_sample": samples}
 
 
-def download_pbf(fetcher: Fetcher, url: str, path: Path):
+def download_pbf(fetcher: Fetcher, url: str, path: Path, *, manual_exception_id=None):
     size = 0
-    with fetcher.fetch_stream("osm_geofabrik", url) as stream, path.open("wb") as output:
+    stream_context = (fetcher.fetch_stream("osm_geofabrik", url, manual_exception_id=manual_exception_id)
+                      if manual_exception_id is not None else fetcher.fetch_stream("osm_geofabrik", url))
+    with stream_context as stream, path.open("wb") as output:
         for chunk in stream:
             size += len(chunk)
             if size > MAX_PBF_BYTES:
@@ -536,7 +534,7 @@ def download_pbf(fetcher: Fetcher, url: str, path: Path):
 
 
 def main(argv=None, *, fetcher=None, storage=None, conn=None, polygon_wkts=None,
-         polygon_sha256=None):
+         polygon_sha256=None, manual_exception_id=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env", choices=("dev",), default="dev")
     parser.add_argument("--stage-only", action="store_true",
@@ -567,7 +565,12 @@ def main(argv=None, *, fetcher=None, storage=None, conn=None, polygon_wkts=None,
     try:
         with tempfile.TemporaryDirectory(prefix="ics-osm-") as temp:
             pbf_path = Path(temp) / "sudeste.osm.pbf"
-            digest, bytes_received = download_pbf(fetcher, args.url, pbf_path)
+            if manual_exception_id is None:
+                digest, bytes_received = download_pbf(fetcher, args.url, pbf_path)
+            else:
+                digest, bytes_received = download_pbf(
+                    fetcher, args.url, pbf_path, manual_exception_id=manual_exception_id,
+                )
             records = _read_osm_records(pbf_path, bbox, run_date, polygon_index)
         if args.stage_only:
             clip_hash, manifest = store_clip(records, digest=digest, source_bytes=bytes_received,
