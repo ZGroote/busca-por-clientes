@@ -33,7 +33,7 @@ def _search_links(name: str) -> dict[str, str]:
     return {
         "google": "https://www.google.com/search?" + urlencode({"q": f'{name} "São Carlos"'}),
         "maps": "https://www.google.com/maps/search/?" + urlencode({"api": "1", "query": f'{name} São Carlos'}),
-        "instagram": "https://www.google.com/search?" + urlencode({"q": f'site:instagram.com "{name}"'}),
+        "instagram": "https://www.google.com/search?" + urlencode({"q": f'site:instagram.com "{name}" São Carlos'}),
     }
 
 
