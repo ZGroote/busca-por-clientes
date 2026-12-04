@@ -554,3 +554,23 @@ def test_verifier_keeps_conservative_defaults_when_config_or_fields_are_missing(
                 verifier.max_decompressed_bytes, verifier.max_redirects, verifier.user_agent) == (
                     3, 10, 20, 2 * 1024 * 1024, 3, "ICS/0.0.1")
     assert not missing.enabled and partial.enabled
+
+
+def test_links_que_nao_sao_pagina_nao_derrubam_a_verificacao(tmp_path, monkeypatch):
+    from ics.site_verifier import _Reply
+
+    home = ('<a href="mailto:contato@loja.example.com.br">Contato</a><a href="tel:+550000">contato</a>'
+            '<a href="javascript:void(0)">Sobre</a><a href="https://loja.example.com.br:8443/x">Produtos</a>')
+
+    def transport(url, *args):
+        if url.endswith("/robots.txt"):
+            return _Reply(200, {"content-type": "text/plain"}, b"User-agent: *\nAllow: /")
+        return _Reply(200, {}, home.encode())
+
+    config = tmp_path / "sources.toml"
+    config.write_text("[sources.site_estabelecimento]\nenabled = true\n", encoding="utf-8")
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0,
+                            transport=transport, storage=_Storage(tmp_path))
+    monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
+    result = verifier.check_candidate("https://loja.example.com.br/")
+    assert result["observations"]["site_disponibilidade"]["estado"] == "confirmado"

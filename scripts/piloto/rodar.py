@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 import time
+import tomllib
 from collections import Counter, defaultdict
 from datetime import date
 from pathlib import Path
@@ -64,6 +65,12 @@ def _candidate_inputs(rows):
     return sorted(sites), sorted(emails)
 
 
+def _protocol_segment(segment, path=ROOT / "config" / "protocolos.toml"):
+    """Segmento sem protocolo: verifica o site, não procura funcionalidades (o motor se abstém)."""
+    with Path(path).open("rb") as file:
+        return segment if segment in tomllib.load(file)["segmentos"] else None
+
+
 def _entity_facts(rows, sample):
     facts = {row["atributo"]: row for row in rows}
     address = (facts.get("endereco") or {}).get("valor") or {}
@@ -105,7 +112,7 @@ def _run_entity(conn, verifier, sample, *, dry):
         t = time.perf_counter()
         checked = verifier.check_candidates(sites, emails, establishment_name=facts["name"],
             establishment_cnpj=sample["id"], establishment_cep=facts["cep"],
-            establishment_number=facts["number"], segment=facts["segment"])
+            establishment_number=facts["number"], segment=_protocol_segment(facts["segment"]))
         timings["verificacao"] = time.perf_counter() - t
         storage = verifier.storage
         for item in checked:

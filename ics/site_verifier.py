@@ -676,7 +676,8 @@ class SiteVerifier:
         prioritized = []
         for item in analyses[0].links:
             category = _priority_category(item[0], item[1])
-            if category:
+            # mailto:, tel:, javascript: não são páginas; não contam nem como leitura pendente
+            if category and urlsplit(urljoin(url, item[0])).scheme in ("http", "https"):
                 prioritized.append((category, item))
         prioritized.sort(key=lambda entry: priority_order.index(entry[0]))
         visited = {url}
@@ -705,7 +706,7 @@ class SiteVerifier:
                     analyses.append(analyse(page_body.decode("utf-8", "replace"), target))
                     read_urls.append(target)
                     read_categories.add(category)
-            except SiteVerificationError:
+            except (SiteVerificationError, ValueError):  # link malformado não derruba o site inteiro
                 prioritized_unread = True
                 continue
         cnpjs = set().union(*(item.cnpjs for item in analyses))

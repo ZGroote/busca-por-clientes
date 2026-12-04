@@ -218,3 +218,8 @@ def test_end_to_end_disposable_postgres_resume_and_dry_mode(pilot_db, tmp_path, 
     assert len(requests) == request_count
     dry_summary = json.loads((dry_output / "resumo.json").read_text(encoding="utf-8"))
     assert dry_summary["telemetria"]["segundos_por_estabelecimento_validado"] is None
+
+
+def test_segmento_sem_protocolo_nao_derruba_a_verificacao():
+    assert rodar._protocol_segment("restaurantes") == "restaurantes"
+    assert rodar._protocol_segment("laboratorios") is None

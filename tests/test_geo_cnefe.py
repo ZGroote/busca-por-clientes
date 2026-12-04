@@ -15,6 +15,22 @@ def _cnefe_module():
     )
 
 
+def test_report_path_is_separate_by_environment(tmp_path):
+    cnefe = _cnefe_module()
+    report = {
+        "run_id": 1, "source_url": "https://example.test", "attribution": "fixture",
+        "sha256": "a" * 64, "bytes": 1, "cnefe_rows": 0, "active_establishments": 0,
+        "matches": {}, "seconds": 0, "peak_rss_bytes": 0, "disk_free_bytes": 0,
+        "validation_sample": [], "by_neighborhood": {},
+    }
+    dev_path = cnefe._write_report({**report, "env": "dev"}, reviews_dir=tmp_path)
+    lab_path = cnefe._write_report({**report, "env": "lab"}, reviews_dir=tmp_path)
+    assert dev_path.name == "F1-08-geolocalizacao.md"
+    assert lab_path.name == "F1-08-geolocalizacao-lab.md"
+    assert "Execução DEV" in dev_path.read_text(encoding="utf-8")
+    assert "Execução LAB" in lab_path.read_text(encoding="utf-8")
+
+
 def _cnefe_row(
     *,
     cod_unico: str,

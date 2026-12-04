@@ -231,6 +231,11 @@ def match_candidates(records: list[dict], establishments: list[dict], *, referen
         root = normalize_cnpj_root(entity.get("cnpj"))
         if root:
             by_root[root].append(entity)
+    sites_by_root: dict[str, set[str]] = defaultdict(set)
+    for record in records:
+        root = normalize_cnpj_root(record.get("cnpj"))
+        if root and record.get("site"):
+            sites_by_root[root].add(record["site"])
     by_name: dict[str, list[dict]] | None = None  # montado uma vez, só se algum registro precisar
     matches = []
     for record in records:
@@ -242,7 +247,8 @@ def match_candidates(records: list[dict], establishments: list[dict], *, referen
             entity_matches = by_cnpj.get(record["cnpj"], [])
             level = "cnpj"
             if not entity_matches:
-                entity_matches = by_root.get(record["cnpj"][:8], [])
+                root = record["cnpj"][:8]
+                entity_matches = by_root.get(root, []) if len(sites_by_root[root]) <= 3 else []
                 level = "cnpj_raiz"
         elif not record.get("cnpj_raw") and record.get("coordinate"):
             name = _normalized_name(record.get("label"))
@@ -264,6 +270,22 @@ def match_candidates(records: list[dict], establishments: list[dict], *, referen
                             "estado": "desatualizado" if end and end <= reference else
                                       "confirmado" if level == "cnpj" else "provavel"})
     return matches
+
+
+def _shared_root_diagnostic(records: list[dict], establishments: list[dict]) -> dict:
+    sites_by_root: dict[str, set[str]] = defaultdict(set)
+    exact_cnpjs = set()
+    for record in records:
+        if record.get("site") and (root := normalize_cnpj_root(record.get("cnpj"))):
+            sites_by_root[root].add(record["site"])
+        if record.get("cnpj"):
+            exact_cnpjs.add(record["cnpj"])
+    shared = {root: sites for root, sites in sites_by_root.items() if len(sites) > 3}
+    affected = {entity.get("entity_id") for entity in establishments
+                if (root := normalize_cnpj_root(entity.get("cnpj"))) in shared
+                and normalize_cnpj(entity.get("cnpj")) not in exact_cnpjs}
+    return {"raizes": len(shared), "estabelecimentos_afetados": len(affected),
+            "sites": sum(len(sites) for sites in shared.values())}
 
 
 def _query_text(filename: str) -> str:
@@ -418,6 +440,7 @@ def main(argv=None, *, fetcher=None):
         try:
             establishments = load_establishments(conn)
             matches = match_candidates(rows, establishments)
+            report["raiz_compartilhada"] = _shared_root_diagnostic(rows, establishments)
             report["casamentos"] = len(matches)
             report["por_estado"] = {state: sum(item["estado"] == state for item in matches)
                                     for state in ("confirmado", "provavel", "desatualizado")}

@@ -127,6 +127,27 @@ def test_matching_by_cnpj_root_is_probable():
     assert [(row["match_level"], row["estado"]) for row in matches] == [("cnpj_raiz", "provavel")]
 
 
+@pytest.mark.parametrize(("site_count", "expected"), [(3, 1), (4, 0)])
+def test_root_match_is_suppressed_above_three_distinct_sites(site_count, expected):
+    branch = _fake_cnpj("ABCDEF120006")
+    root_cnpjs = [_fake_cnpj(f"ABCDEF12{index:04d}") for index in range(1, 6)]
+    records = [{"qid": f"Q{index + 1}", "cnpj": branch, "site": f"https://site{index}.example/"}
+               for index in range(site_count)]
+    establishments = [{"entity_id": index, "cnpj": cnpj} for index, cnpj in enumerate(root_cnpjs)]
+    assert len(match_candidates(records, establishments)) == expected * site_count * len(establishments)
+
+
+def test_exact_cnpj_match_survives_shared_root():
+    exact = _fake_cnpj("ABCDEF120001")
+    other = _fake_cnpj("ABCDEF120002")
+    unmatched = _fake_cnpj("ABCDEF120003")
+    records = [{"qid": f"Q{index}", "cnpj": unmatched, "site": f"https://site{index}.example/"}
+               for index in range(4)]
+    records.append({"qid": "Q99", "cnpj": exact, "site": "https://exact.example/"})
+    matches = match_candidates(records, [{"entity_id": 1, "cnpj": exact}, {"entity_id": 2, "cnpj": other}])
+    assert [(row["qid"], row["entity_id"], row["match_level"]) for row in matches] == [("Q99", 1, "cnpj")]
+
+
 def test_user_agent_contact_is_confined_to_wikidata_source():
     config_path = Path(__file__).resolve().parents[1] / "config" / "sources.toml"
     with config_path.open("rb") as source:
@@ -212,16 +233,22 @@ def test_casar_dev_dry_run_only_reports_counts(monkeypatch, capsys):
             self.closed = True
 
     conn = Connection()
-    rows = [{"qid": "Q10001", "cnpj": _fake_cnpj(), "cnpj_raw": _fake_cnpj(),
-             "site": "https://loja.example/", "coordinate": None, "date_end": None,
-             "evidence_sha256": "a" * 64, "evidence_bytes": 100}]
+    shared_cnpj = _fake_cnpj("ABCDEF120006")
+    rows = [{"qid": f"Q{index}", "cnpj": shared_cnpj, "cnpj_raw": shared_cnpj,
+             "site": f"https://loja{index}.example/", "coordinate": None, "date_end": None,
+             "evidence_sha256": "a" * 64, "evidence_bytes": 100} for index in range(4)]
     monkeypatch.setattr(wikidata, "fetch_queries", lambda fetcher: (rows, [("a" * 64, 100)]))
-    monkeypatch.setattr(wikidata, "load_establishments", lambda *args: [{"entity_id": 3, "cnpj": _fake_cnpj()}])
+    monkeypatch.setattr(wikidata, "load_establishments", lambda *args: [
+        {"entity_id": index, "cnpj": _fake_cnpj(f"ABCDEF12{index:04d}")} for index in range(1, 4)
+    ])
     monkeypatch.setattr(importer, "app_connection", lambda environment: conn)
     monkeypatch.setattr(wikidata, "publish_matches", lambda *args, **kwargs: pytest.fail("dry-run published"))
 
     report = wikidata.main(["--casar", "--env", "dev", "--dry-run"], fetcher=object())
-    assert report["casamentos"] == 1 and report["dry_run"] is True
+    assert report["casamentos"] == 0 and report["dry_run"] is True
+    assert report["raiz_compartilhada"] == {
+        "raizes": 1, "estabelecimentos_afetados": 3, "sites": 4,
+    }
     assert conn.closed
     assert '"dry_run": true' in capsys.readouterr().out
 

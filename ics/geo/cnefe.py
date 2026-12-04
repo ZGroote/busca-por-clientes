@@ -366,12 +366,14 @@ def _validation_sample(matched: list[dict], seed: int = 108) -> list[dict]:
     return sample
 
 
-def _write_report(report: dict) -> Path:
-    output = Path(__file__).resolve().parents[2] / "docs" / "reviews" / "F1-08-geolocalizacao.md"
+def _write_report(report: dict, *, reviews_dir: Path | None = None) -> Path:
+    output = (reviews_dir or Path(__file__).resolve().parents[2] / "docs" / "reviews") / (
+        "F1-08-geolocalizacao.md" if report["env"] == "dev" else f"F1-08-geolocalizacao-{report['env']}.md"
+    )
     matches = report["matches"]
     lines = [
         "# F1-08 — Validação CNEFE 2022", "",
-        f"Execução DEV, lote `{report['run_id']}`. Acesso ao arquivo em 2026-12-03.",
+        f"Execução {report['env'].upper()}, lote `{report['run_id']}`. Acesso ao arquivo em 2026-12-03.",
         f"Fonte: [IBGE CNEFE 2022]({report['source_url']}) — {report['attribution']}.",
         f"Licença do conjunto: **não verificada** na revisão F0-07; acesso ao diretório oficial confirmado.",
         f"SHA-256 `{report['sha256']}`, {report['bytes']:,} bytes; {report['cnefe_rows']:,} registros CNEFE com coordenadas válidas.",
