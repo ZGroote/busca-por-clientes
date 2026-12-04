@@ -4,7 +4,7 @@ Fonte auxiliar de **descoberta** de site (ADR-011). Gera candidatos, nunca prova
 Ler e citar (link, trecho, data de acesso): política de User-Agent da Wikimedia, limites do Wikidata Query Service (WDQS), licença CC0 dos dados. Se algo proibir o uso automatizado, pare e reporte.
 ## Implementação (`ics/wikidata_sites.py` + `tests/test_wikidata_sites.py`)
 - Uma consulta SPARQL por execução, cacheada pelo `ics.fetch` (fonte nova `wikidata` em `config/sources.toml`; o Maestro já autorizou: `allowed_hosts = ["query.wikidata.org"]`, rpm 1, rpd 10, User-Agent do projeto conforme a política da Wikimedia).
-- Itens localizados em São Carlos (P131 = Q4,7079? confirme o QID certo do município) **ou** com CNPJ (P6204), trazendo: QID, rótulo pt, CNPJ, site oficial (P856), coordenada (P625), data de início ou fim (P571/P576) e se é instância de empresa ou organização.
+- Itens localizados em São Carlos (P131 transitivo até o item do município; ache o QID pelo código IBGE 3548906, propriedade P1585) **ou** com CNPJ (P6204), trazendo: QID, rótulo pt, CNPJ, site oficial (P856), coordenada (P625), data de início ou fim (P571/P576) e se é instância de empresa ou organização.
 - Normalizar o CNPJ (dígito verificador; alfanumérico aceito) e o domínio (IDN + `config/public_suffix_list.dat`).
 - Casamento com os estabelecimentos: por **CNPJ** = forte; por nome normalizado + proximidade da coordenada = fraco (marcar `provável`). Sem CNPJ nem coordenada: não casa.
 - Saída: observações `site_candidato` (origem `wikidata`, com o QID na evidência), via `publicar_lote`. Tabela nova, se precisar, em `db/pendentes/`.
