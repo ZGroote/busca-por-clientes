@@ -556,6 +556,54 @@ def test_verifier_keeps_conservative_defaults_when_config_or_fields_are_missing(
     assert not missing.enabled and partial.enabled
 
 
+def test_page_budget_expires_after_configured_window(tmp_path, monkeypatch):
+    config = tmp_path / "sources.toml"
+    config.write_text("[sources.site_estabelecimento]\nenabled = true\nmax_pages = 1\njanela_orcamento_dias = 2\n",
+                      encoding="utf-8")
+    now = [1_000_000]
+    monkeypatch.setattr("ics.site_verifier.clock.time", lambda: now[0])
+    first = SiteVerifier(state_path=tmp_path / "state.sqlite", config_path=config, min_interval_s=0)
+    token = first._reserve("window.example", page=True)
+    first._release("window.example", token)
+    with pytest.raises(SiteBlocked):
+        first._reserve("window.example", page=True)
+    now[0] += 2 * 86400 + 1
+    token = first._reserve("window.example", page=True)
+    first._release("window.example", token)
+
+
+def test_legacy_page_count_is_migrated_at_last_at(tmp_path, monkeypatch):
+    import sqlite3
+
+    state = tmp_path / "legacy.sqlite"
+    with sqlite3.connect(state) as db:
+        db.execute("CREATE TABLE site_domain_state(domain TEXT PRIMARY KEY,requests INTEGER NOT NULL DEFAULT 0,"
+                   "pages INTEGER NOT NULL DEFAULT 0,last_at REAL NOT NULL DEFAULT 0,"
+                   "busy_until REAL NOT NULL DEFAULT 0,busy_token TEXT)")
+        db.execute("INSERT INTO site_domain_state(domain,pages,last_at) VALUES('legacy.example',1,500000)")
+    now = [500001]
+    monkeypatch.setattr("ics.site_verifier.clock.time", lambda: now[0])
+    verifier = SiteVerifier(state_path=state, max_pages=1, min_interval_s=0)
+    with pytest.raises(SiteBlocked):
+        verifier._reserve("legacy.example", page=True)
+    now[0] += 30 * 86400 + 1
+    token = verifier._reserve("legacy.example", page=True)
+    verifier._release("legacy.example", token)
+
+
+def test_two_verifier_instances_share_page_budget(tmp_path, monkeypatch):
+    config = tmp_path / "sources.toml"
+    config.write_text("[sources.site_estabelecimento]\nenabled = true\nmax_pages = 1\n", encoding="utf-8")
+    monkeypatch.setattr("ics.site_verifier.clock.time", lambda: 1_000_000)
+    path = tmp_path / "shared.sqlite"
+    first = SiteVerifier(state_path=path, config_path=config, min_interval_s=0)
+    second = SiteVerifier(state_path=path, config_path=config, min_interval_s=0)
+    token = first._reserve("shared.example", page=True)
+    first._release("shared.example", token)
+    with pytest.raises(SiteBlocked):
+        second._reserve("shared.example", page=True)
+
+
 def test_links_que_nao_sao_pagina_nao_derrubam_a_verificacao(tmp_path, monkeypatch):
     from ics.site_verifier import _Reply
 
@@ -574,3 +622,15 @@ def test_links_que_nao_sao_pagina_nao_derrubam_a_verificacao(tmp_path, monkeypat
     monkeypatch.setattr("ics.site_verifier.resolve_public", lambda host, port: ["93.184.216.34"])
     result = verifier.check_candidate("https://loja.example.com.br/")
     assert result["observations"]["site_disponibilidade"]["estado"] == "confirmado"
+
+
+def test_dns_inexistente_nao_vira_robots_indisponivel(tmp_path, monkeypatch):
+    from ics.site_verifier import SiteDNSNotFound
+
+    def sem_dns(host, port):
+        raise SiteDNSNotFound("DNS inexistente: " + host)
+
+    monkeypatch.setattr("ics.site_verifier.resolve_public", sem_dns)
+    verifier = SiteVerifier(state_path=tmp_path / "state.sqlite", min_interval_s=0)
+    with pytest.raises(SiteDNSNotFound):
+        verifier.robots_block_reason("https://nao-existe.example.com.br/")

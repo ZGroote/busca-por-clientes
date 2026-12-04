@@ -635,6 +635,8 @@ class SiteVerifier:
         robots = urlunsplit((parsed.scheme, parsed.netloc, "/robots.txt", "", ""))
         try:
             response = self.get(robots, page=False, check_redirect_robots=False)
+        except SiteDNSNotFound:
+            raise  # domínio que não existe não é "robots indisponível" (ADR-012: falhas tipadas)
         except SiteVerificationError:
             return "robots_indisponivel"
         rules = RobotFileParser()
