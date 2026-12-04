@@ -100,3 +100,5 @@ Relançado `--desde 2024-10 --ate 2024-12` a partir do cache.
 Publicado com `linhas_repetidas_identicas = 7647`. Comparando os recortes de 2024-09 e 2024-10: **5.353 estabelecimentos de setembro não aparecem em outubro** (578 novos), espalhados pelos dez arquivos: 2.988 ativos (`02`), 1.681 baixados (`08`), 672 em `04`, 12 outros; 5.300 de São Carlos. Baixados não saem do cadastro, então isto é defeito da publicação, não mudança real (inferência; a conferir com 2024-11).
 
 Efeito: o importador grava o instantâneo como `cobertura = completa`, e as consultas marcam como `ausente` quem não está em um instantâneo completo. O esquema já aceita `parcial`. Backfill **parado** após 2024-10; nada apagado.
+
+Listagem de `2024-10/` consultada uma vez (2026-12-04, PROPFIND): só os arquivos originais de 2025-05-20, **nenhum republicado** (`-RF`). `Estabelecimentos3.zip` tem 456.504.909 bytes, contra ~337 MB dos demais. B4 retomado só para 2024-11.
