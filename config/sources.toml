@@ -103,6 +103,18 @@ max_decompressed_bytes = 2097152
 max_redirects = 3
 user_agent = "ICS/0.0.1"
 
+# Inventário de empreendimentos no site da incorporadora (ADR-013, item 6). Mesma cortesia, robots e SSRF do
+# verificador; orçamento de páginas próprio. Habilitar só em execução autorizada pelo Maestro.
+[sources.site_inventario]
+enabled = false
+max_pages = 12
+janela_orcamento_dias = 30
+min_interval_s = 10
+timeout_s = 20
+max_decompressed_bytes = 2097152
+max_redirects = 3
+user_agent = "ICS/0.0.1"
+
 # Wikidata Query Service. User-Agent com contato autorizado pelo operador apenas nesta fonte.
 # Política UA: https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy
 # https://www.wikidata.org/wiki/Wikidata:SPARQL_query_service/API

@@ -50,13 +50,13 @@ DISTINCTIVE_NAMES = ROOT / "config" / "nome_distintivo.toml"
 SEGMENTS = ROOT / "config" / "segmentos.toml"
 
 
-def _configured(path):
+def _configured(path, source=SOURCE):
     defaults = {"enabled": False, "max_pages": 3, "min_interval_s": 10, "timeout_s": 20,
                 "max_decompressed_bytes": MAX_DECOMPRESSED, "max_redirects": 3,
                 "janela_orcamento_dias": 30, "user_agent": "ICS/0.0.1"}
     try:
         with Path(path).open("rb") as file:
-            config = tomllib.load(file)["sources"][SOURCE]
+            config = tomllib.load(file)["sources"][source]
     except (OSError, KeyError, TypeError, UnicodeError, tomllib.TOMLDecodeError):
         return defaults
     if not isinstance(config, dict):
@@ -612,12 +612,15 @@ class SiteVerifier:
                  max_decompressed_bytes=None, max_redirects=None, user_agent=None,
                  janela_orcamento_dias=None,
                  config_path=ROOT / "config" / "sources.toml",
-                 platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS):
+                 platforms_path=SITE_PLATFORMS, protocols_path=PROTOCOLS, source=SOURCE):
         self.state_path = Path(state_path)
         self.storage = storage
         self.transport = transport or _request_pinned
         self.config_path = Path(config_path)
-        configured = _configured(self.config_path)
+        if source not in (SOURCE, "site_inventario"):
+            raise ValueError("Fonte de site inválida")
+        self._page_history = ("site_page_history" if source == SOURCE else "site_inventory_page_history")
+        configured = _configured(self.config_path, source)
         self.enabled = configured["enabled"]
         self.max_pages = configured["max_pages"] if max_pages is None else max_pages
         self.janela_orcamento_dias = (configured["janela_orcamento_dias"] if janela_orcamento_dias is None
@@ -699,19 +702,23 @@ class SiteVerifier:
                 db.executemany("INSERT INTO site_page_history(domain,visited_at) VALUES (?,?)",
                                ((domain, last_at) for _ in range(pages)))
                 db.execute("UPDATE site_domain_state SET page_history_migrated=1 WHERE domain=?", (domain,))
+            history = self._page_history
             if page:
+                if history != "site_page_history":
+                    db.execute("CREATE TABLE IF NOT EXISTS site_inventory_page_history (id INTEGER PRIMARY KEY, domain TEXT NOT NULL, visited_at REAL NOT NULL)")
+                    db.execute("CREATE INDEX IF NOT EXISTS site_inventory_page_history_domain_time ON site_inventory_page_history(domain,visited_at)")
                 cutoff = now - self.janela_orcamento_dias * 86400
                 recent_pages, = db.execute(
-                    "SELECT count(*) FROM site_page_history WHERE domain=? AND visited_at>?", (domain, cutoff),
+                    f"SELECT count(*) FROM {history} WHERE domain=? AND visited_at>?", (domain, cutoff),
                 ).fetchone()
                 blocked = recent_pages >= self.max_pages
             reserved = max(now, last_at + self.min_interval_s, busy_until)
             if not blocked and not deferred:
                 token = uuid.uuid4().hex
                 db.execute("UPDATE site_domain_state SET requests=requests+1,pages=pages+?,last_at=?,busy_until=?,busy_token=? WHERE domain=?",
-                           (int(page), reserved, reserved + self.timeout_s, token, domain))
+                           (int(page and history == "site_page_history"), reserved, reserved + self.timeout_s, token, domain))
                 if page:
-                    db.execute("INSERT INTO site_page_history(domain,visited_at) VALUES (?,?)", (domain, reserved))
+                    db.execute(f"INSERT INTO {history}(domain,visited_at) VALUES (?,?)", (domain, reserved))
         if deferred:
             raise SiteTemporarilyUnavailable(f"Domínio em espera após HTTP 429: {domain}",
                                              retry_at=None if retry_until == -1 else retry_until)
@@ -752,7 +759,8 @@ class SiteVerifier:
             raise SiteUnavailable(f"HTTP {reply.status}")
         return reply
 
-    def get(self, url, *, page=True, check_redirect_robots=True, robots_request=False, max_redirects=None):
+    def get(self, url, *, page=True, check_redirect_robots=True, robots_request=False, max_redirects=None,
+            same_domain=False):
         current = url
         domain = registrable_domain(self.validate_url(current).hostname)
         redirects = 0
@@ -766,11 +774,14 @@ class SiteVerifier:
                 raise SiteBlocked(f"Redirecionamento inválido ou acima de {self.max_redirects} saltos")
             target = urljoin(current, reply.location)
             target_parsed = self.validate_url(target)
+            target_domain = registrable_domain(target_parsed.hostname)
+            if same_domain and target_domain != domain:
+                raise SiteBlocked("Redirecionamento para outro domínio registrável")
             resolve_public(target_parsed.hostname, target_parsed.port or (443 if target_parsed.scheme == "https" else 80))
             if check_redirect_robots and (reason := self.robots_block_reason(target)):
                 raise SiteBlocked("robots.txt impede o redirecionamento", reason_code=reason)
             current = target
-            domain = registrable_domain(target_parsed.hostname)
+            domain = target_domain
 
     def robots_allowed(self, url):
         return self.robots_block_reason(url) is None

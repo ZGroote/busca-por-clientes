@@ -1,0 +1,42 @@
+# Expressões de divulgação. A ordem resolve sobreposições no mesmo trecho.
+[etapas.regulatoria]
+em_aprovacao = ["em aprovação", "aprovação pendente"]
+licenciado = ["licenciado", "alvará de execução emitido"]
+aprovado = ["projeto aprovado", "empreendimento aprovado", "aprovado"]
+
+[etapas.construtiva]
+nao_iniciada = ["obras ainda não iniciadas", "obras não iniciadas", "obra não iniciada", "obras a iniciar"]
+paralisada = ["obras paralisadas", "obra paralisada"]
+concluida = ["obras concluídas", "obra concluída", "obra entregue", "pronto para morar"]
+em_execucao = ["obras em andamento", "obra em andamento", "em construção", "obras iniciadas", "obra iniciada", "em execução", "em obras"]
+
+[etapas.comercial]
+pre_lancamento = ["pré-lançamento", "pré lançamento", "breve lançamento"]
+esgotado = ["esgotado", "esgotadas", "100% vendido"]
+em_comercializacao = ["em comercialização", "à venda", "vendas abertas"]
+lancamento = ["lançamento"]
+
+# Contextos alheios ao empreendimento, avaliados dentro da mesma frase.
+[exclusoes_etapas]
+em_execucao = ["site", "página", "portal"]
+aprovado = ["crédito", "financiamento"]
+licenciado = ["corretor", "corretora"]
+
+[sinais.plantas_2d]
+texto = ["plantas 2d", "planta 2d", "planta baixa", "plantas baixas"]
+
+[sinais.tour_360]
+texto = ["tour 360", "visita 360"]
+
+[sinais.tour_3d]
+texto = ["tour 3d", "visita virtual 3d"]
+
+[sinais.matterport]
+hosts = ["my.matterport.com", "matterport.com"]
+
+[sinais.maquete_interativa]
+texto = ["maquete interativa"]
+
+[navegacao]
+colecoes = ["empreendimento", "empreendimentos", "lancamentos", "projetos", "imoveis"]
+reservados = ["contato", "sobre", "privacidade", "todos", "busca"]
