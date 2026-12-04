@@ -223,10 +223,15 @@ def match_candidates(records: list[dict], establishments: list[dict], *, referen
     """Match by CNPJ strongly; only CNPJ-absent records may use exact normalized name + nearby point."""
     reference = reference or date.today()
     by_cnpj: dict[str, list[dict]] = defaultdict(list)
+    by_root: dict[str, list[dict]] = defaultdict(list)
     for entity in establishments:
         cnpj = normalize_cnpj(entity.get("cnpj"))
         if cnpj:
             by_cnpj[cnpj].append(entity)
+        root = normalize_cnpj_root(entity.get("cnpj"))
+        if root:
+            by_root[root].append(entity)
+    by_name: dict[str, list[dict]] | None = None  # montado uma vez, só se algum registro precisar
     matches = []
     for record in records:
         if not record.get("site"):
@@ -237,19 +242,20 @@ def match_candidates(records: list[dict], establishments: list[dict], *, referen
             entity_matches = by_cnpj.get(record["cnpj"], [])
             level = "cnpj"
             if not entity_matches:
-                root = record["cnpj"][:8]
-                entity_matches = [entity for entity in establishments
-                                  if normalize_cnpj_root(entity.get("cnpj")) == root]
+                entity_matches = by_root.get(record["cnpj"][:8], [])
                 level = "cnpj_raiz"
         elif not record.get("cnpj_raw") and record.get("coordinate"):
             name = _normalized_name(record.get("label"))
             if name:
-                for entity in establishments:
-                    names = (_normalized_name(entity.get("nome_fantasia")),
-                             _normalized_name(entity.get("razao_social")),
-                             _normalized_name(entity.get("name")))
+                if by_name is None:
+                    by_name = defaultdict(list)
+                    for entity in establishments:
+                        for known in {_normalized_name(entity.get(key))
+                                      for key in ("nome_fantasia", "razao_social", "name")} - {""}:
+                            by_name[known].append(entity)
+                for entity in by_name.get(name, []):
                     point = _entity_coordinate(entity)
-                    if name in names and point and _distance_m(record["coordinate"], point) <= max_distance_m:
+                    if point and _distance_m(record["coordinate"], point) <= max_distance_m:
                         entity_matches.append(entity)
                 level = "nome_coordenada"
         for entity in entity_matches:
