@@ -39,6 +39,13 @@ Sistema de inteligência comercial territorial. Mapeia e investiga estabelecimen
 
 14. **Buchas Antigravity não acessam dados de empresas**: nada de consultar `ics_dev`/`ics_lab`/`ics_ops` nem ler `C:\ics\evidence`, `C:\ics\state` ou `C:\ics\data`. Trabalham com dados públicos de referência e fixtures inventados; a execução real é do gerente (ADR-007 emenda 1, ADR-008).
 
+15. **Execução longa (mais de 15 min ou mais de 5 downloads) só começa depois de três conferências escritas na tarefa.**
+    - (a) Conta da cota: número de requisições × limites por hora e por dia da fonte **e do host**. Se não couber, a execução planeja a espera ou a divisão em dias.
+    - (b) Checkpoint em disco por unidade processada (arquivo, lote ou página), com retomada sem refazer o que já passou. Nada de resultado só em memória.
+    - (c) Espera por limite (`FetchDeferred`, 429, Retry-After) **aguarda e continua**, nunca derruba o processo.
+
+    Durante a execução, ninguém altera código ou configuração que ela usa (`ics/fetch.py`, `config/sources.toml` etc.), nem o Maestro. Commits desses arquivos esperam a execução terminar.
+
 ## Estados de uma informação (§9 do brief)
 `confirmado` · `provável` · `não localizado` · `não verificado` · `conflitante` · `desatualizado` · `não aplicável`
 
