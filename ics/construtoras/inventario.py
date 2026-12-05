@@ -34,6 +34,7 @@ _CONTATO_PESSOAL = re.compile(
 )
 _NOME_POSSIVEL = re.compile(r"\b[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+\s+(?:(?:de|da|do|dos|das)\s+)?"
                             r"[A-ZÀ-ÖØ-Þ][a-zà-öø-ÿ]+\b")
+_ROTAS_CONTATO = {"contato", "fale-conosco", "faleconosco", "contact", "contact-us"}
 
 
 def _normalizar(value):
@@ -52,6 +53,7 @@ class _Pagina(HTMLParser):
         super().__init__()
         self.ignorados = []
         self.links = []
+        self.links_rodape = []
         self.recursos = []
         self.rotulos = []
         self.link_texto = None
@@ -83,6 +85,8 @@ class _Pagina(HTMLParser):
             self.ignorados.append(tag)
         if tag == "a" and attrs.get("href") and not set(self.ignorados) - {"header", "nav"}:
             self.links.append(attrs["href"])
+        if tag == "a" and attrs.get("href") and self.ignorados == ["footer"]:
+            self.links_rodape.append(attrs["href"])
         if self.ignorados:
             return
         if tag in _BLOCOS:
@@ -239,7 +243,7 @@ def _extrair(pagina, url, corpo, data, regras, javascript):
 
 
 def inventariar(url, *, config_path=ROOT / "config/sources.toml",
-                regras_path=ROOT / "config/construtoras.toml", **transporte):
+                regras_path=ROOT / "config/construtoras.toml", ao_ler=None, **transporte):
     """Explora links explícitos de projeto, com o orçamento independente da fonte."""
     verifier = SiteVerifier(config_path=config_path, source="site_inventario", **transporte)
     resultado = {"cobertura": "limitada", "empreendimentos": [], "pendencias": []}
@@ -267,6 +271,9 @@ def inventariar(url, *, config_path=ROOT / "config/sources.toml",
         if len(partes) >= 2 and partes[-2] in colecoes and partes[-1] not in reservados:
             return "projeto"
         return None
+
+    def contato(parsed):
+        return ao_ler is not None and parsed.path.rstrip("/").lower().rsplit("/", 1)[-1] in _ROTAS_CONTATO
 
     for _ in range(verifier.max_pages):
         if not fila:
@@ -302,6 +309,8 @@ def inventariar(url, *, config_path=ROOT / "config/sources.toml",
         if final in lidos:
             continue
         lidos.update((alvo, final))
+        if ao_ler is not None:
+            ao_ler(final, corpo)
         html = corpo.decode("utf-8", "replace")
         pagina = _Pagina(html)
         javascript = requires_javascript(html) or (
@@ -328,6 +337,11 @@ def inventariar(url, *, config_path=ROOT / "config/sources.toml",
                     fila.append(link)
                 elif tipo(parsed) == "projeto":
                     resultado["pendencias"].append({"url": link, "motivo": "outro_dominio"})
+        for href in (*pagina.links, *pagina.links_rodape):
+            link, parsed = _url(final, href)
+            if parsed and link not in vistos and contato(parsed) and registrable_domain(parsed.hostname) == dominio:
+                vistos.add(link)
+                fila.append(link)
     resultado["pendencias"].extend({"url": alvo, "motivo": motivo_pendentes} for alvo in fila if alvo not in lidos)
     if resultado["empreendimentos"] and not resultado["pendencias"]:
         resultado["cobertura"] = "ampliada"

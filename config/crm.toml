@@ -1,0 +1,50 @@
+# Configuração do conversor construtoras-v1 -> conecta-crm (K-10).
+# Trava de privacidade (LGPD.md 0.1): estes campos ficam VAZIOS no repositório.
+# Sem os três preenchidos (e-mail válido, URL https e data ISO da conferência),
+# o exportador recusa exportar qualquer empresa com canal (inclusive site).
+
+[privacidade]
+email_titular = ""
+url_aviso_privacidade = ""
+email_presente_no_aviso_em = ""
+
+[canais]
+# Nenhum contato americano enquanto regras dos EUA (CAN-SPAM / privacidade) não forem refeitas.
+contatos_eua_permitidos = false
+nome_contato = "Comercial"
+locais_genericos = ["contato", "comercial", "vendas", "atendimento", "sac", "relacionamento", "faleconosco"]
+
+[etapas]
+# Ordem de precedência entre as três dimensões (ADR-013 item 4).
+# A primeira dimensão com valor mapeado nesta tabela define o stage único; sem correspondência -> "unknown".
+precedencia = ["construtiva", "regulatoria", "comercial"]
+
+[etapas.construtiva]
+em_execucao = "under_construction"
+# concluida so vira completed_active_sales quando comercial confirmar venda ativa (ver [etapas.compostas]).
+
+[etapas.compostas]
+concluida_com_venda_ativa = ["em_comercializacao", "lancamento"]
+
+[etapas.regulatoria]
+em_aprovacao = "under_review"
+aprovado = "approved"
+licenciado = "approved"
+
+[etapas.comercial]
+pre_lancamento = "under_review"
+lancamento = "approved"
+
+[confianca]
+# Regra declarada de confiança (0.0 a 1.0). Nunca usar prioridade como confiança.
+padrao = 0.5
+
+[confianca.por_titularidade]
+confirmado = 0.8
+provavel = 0.6
+nao_verificado = 0.3
+
+[empresa.porte]
+"01" = "small_medium"
+"03" = "small_medium"
+"05" = "large"
