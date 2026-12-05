@@ -40,3 +40,21 @@ texto = ["maquete interativa"]
 [navegacao]
 colecoes = ["empreendimento", "empreendimentos", "lancamentos", "projetos", "imoveis"]
 reservados = ["contato", "sobre", "privacidade", "todos", "busca"]
+
+# Hipótese comercial NÃO calibrada (revisar pesos após o piloto das 3 cidades).
+# Separada de titularidade e confiança (ADR-013 item 5).
+# Empreendimentos em etapa comercial "esgotado" ou construtiva "concluida" não somam
+# pontos positivos (janela de lançamento encerrada), mas também não sofrem penalidade.
+[prioridade]
+versao = "prioridade-v1"
+minimo_lancamentos_simultaneos = 2
+ignorar_esgotado_ou_concluida = true
+
+[prioridade.pesos]
+pre_lancamento = 3
+lancamento = 3
+varios_lancamentos_simultaneos = 2
+estande_autorizado = 3
+plantas_2d = 2
+investimento_visual_previo = 2
+

@@ -1,0 +1,26 @@
+# K-13. Construtoras e incorporadoras brasileiras com site oficial no Wikidata (CC0).
+# Limitação: o Wikidata cobre sobretudo empresas grandes; ausência no resultado não significa ausência de site ou existência.
+#
+# Propriedades e QIDs conferidos diretamente em www.wikidata.org em 2026-12-04:
+# - P17 (country): https://www.wikidata.org/wiki/Property:P17
+# - P31 (instance of): https://www.wikidata.org/wiki/Property:P31
+# - P279 (subclass of): https://www.wikidata.org/wiki/Property:P279
+# - P856 (official website): https://www.wikidata.org/wiki/Property:P856
+# - P6204 (CNPJ): https://www.wikidata.org/wiki/Property:P6204
+# - P159 (headquarters location): https://www.wikidata.org/wiki/Property:P159
+# - Q155 (Brazil): https://www.wikidata.org/wiki/Q155
+# - Q5 (human — excluído): https://www.wikidata.org/wiki/Q5
+# - Q811930 (construction company): https://www.wikidata.org/wiki/Q811930
+# - Q17487600 (real estate developer): https://www.wikidata.org/wiki/Q17487600
+# Q1660104 (real estate company) fica de fora: no Wikidata é corretagem, não construção.
+
+SELECT DISTINCT ?item ?itemLabel ?site ?cnpj ?sede ?sedeLabel ?classe ?classeLabel WHERE {
+  ?item wdt:P17 wd:Q155 ;
+        wdt:P856 ?site ;
+        wdt:P31/wdt:P279* ?classe .
+  VALUES ?classe { wd:Q811930 wd:Q17487600 }
+  FILTER NOT EXISTS { ?item wdt:P31 wd:Q5 . }
+  OPTIONAL { ?item wdt:P6204 ?cnpj . }
+  OPTIONAL { ?item wdt:P159 ?sede . }
+  SERVICE wikibase:label { bd:serviceParam wikibase:language "pt-br,pt,en". }
+}
