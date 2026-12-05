@@ -1,6 +1,12 @@
 # Fontes candidatas de docs/research/fontes.md. Habilitar somente após revisão (§17 do brief).
 # Limites internos conservadores.
 
+[hosts."arquivos.receitafederal.gov.br"]
+rpm = 1
+rph = 30
+rpd = 600
+min_interval_s = 60
+
 # Dados Abertos CNPJ. Arquivos grandes exigem streaming.
 # https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2016/decreto/d8777.htm
 # Limites aprovados na ADR-010.

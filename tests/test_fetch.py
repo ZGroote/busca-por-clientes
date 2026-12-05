@@ -237,12 +237,12 @@ def test_default_config_works_outside_repo(tmp_path, monkeypatch):
         sources = tomllib.load(config)["sources"]
     assert set(sources) == {
         "receita_cnpj", "ibge_cnefe", "ibge_geo", "ibge_api", "osm_geofabrik",
-        "common_crawl", "site_estabelecimento", "wikidata",
+        "common_crawl", "site_estabelecimento", "site_inventario", "wikidata",
     }
     assert {name for name, source in sources.items() if source["enabled"]} == {
         "receita_cnpj", "ibge_cnefe", "ibge_geo", "osm_geofabrik", "wikidata",
     }
-    assert all(source["allowed_hosts"] for name, source in sources.items() if name != "site_estabelecimento")
+    assert all(source["allowed_hosts"] for name, source in sources.items() if name not in {"site_estabelecimento", "site_inventario"})
     assert sources["site_estabelecimento"]["enabled"] is False
 
 

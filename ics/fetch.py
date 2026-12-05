@@ -88,6 +88,8 @@ _CAPTCHA = re.compile(
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "config" / "sources.toml"
 _LATEST_RELEASE = datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC).timestamp()
 _MAX_BODY_BYTES = 1_000_000_000
+_HOSTNAME = re.compile(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?")
+_RATE_WINDOWS = (("rpm", 60), ("rph", 3600), ("rpd", 86400))
 
 
 def _is_challenge(status, body):
@@ -208,13 +210,40 @@ class Fetcher:
         hosts = source.get("allowed_hosts")
         if not isinstance(hosts, list) or not hosts or any(
             not isinstance(host, str)
-            or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9.-]*[a-zA-Z0-9])?", host)
+            or not _HOSTNAME.fullmatch(host)
             for host in hosts
         ):
             raise FetchError(f"Valor inválido para {source_id}.allowed_hosts")
-        source["allowed_hosts"] = {host.lower() for host in hosts}
         if type(source.get("reproducible", False)) is not bool:
             raise FetchError(f"Valor inválido para {source_id}.reproducible")
+        caps = config.get("hosts", {})
+        if not isinstance(caps, dict):
+            raise FetchError("Configuração inválida para hosts")
+        host_policies = {}
+        for host, cap in caps.items():
+            if (not _HOSTNAME.fullmatch(host) or host.lower() in host_policies
+                    or not isinstance(cap, dict)
+                    or any(type(cap.get(key)) is not int or cap[key] < 1
+                           for key, _ in _RATE_WINDOWS)):
+                raise FetchError(f"Teto inválido para hosts.{host}")
+            interval = cap.get("min_interval_s")
+            if type(interval) not in (int, float) or not math.isfinite(interval) or interval < 0:
+                raise FetchError(f"Valor inválido para hosts.{host}.min_interval_s")
+            host_policies[host.lower()] = cap
+        members = {}
+        for name, entry in sources.items():
+            allowed = entry.get("allowed_hosts") if isinstance(entry, dict) else None
+            if isinstance(allowed, list):
+                for host in {value.lower() for value in allowed if isinstance(value, str)}:
+                    members.setdefault(host, []).append(name)
+        for host, names in members.items():
+            if len(names) > 1 and host not in host_policies:
+                raise FetchError(f"Host compartilhado sem teto [hosts]: {host} ({', '.join(names)})")
+        source["allowed_hosts"] = {host.lower() for host in hosts}
+        source["host_limits"] = {
+            host: (host_policies[host], members[host])
+            for host in source["allowed_hosts"] & host_policies.keys()
+        }
         return source
 
     @contextmanager
@@ -242,15 +271,40 @@ class Fetcher:
                 PRIMARY KEY (source_id, started)
             )""")
             db.execute("CREATE INDEX IF NOT EXISTS request_times ON requests(source_id, started)")
+            db.execute("""CREATE TABLE IF NOT EXISTS host_cooldowns (
+                host TEXT PRIMARY KEY, ready_at REAL NOT NULL
+            )""")
             yield db
 
-    def _reserve(self, source_id, config, earliest, *, url=None, manual_exception_id=None):
+    @staticmethod
+    def _rate_ready_at(db, source_ids, config, now, *, skip_daily=False):
+        placeholders = ", ".join("?" for _ in source_ids)
+        last_at, = db.execute(
+            f"SELECT coalesce(max(last_at), 0) FROM sources WHERE id IN ({placeholders})",
+            source_ids,
+        ).fetchone()
+        ready_at = last_at + config["min_interval_s"]
+        for key, window in _RATE_WINDOWS:
+            if key == "rpd" and skip_daily:
+                continue
+            threshold = db.execute(
+                f"""SELECT started FROM requests WHERE source_id IN ({placeholders}) AND started > ?
+                    ORDER BY started DESC LIMIT 1 OFFSET ?""",
+                (*source_ids, now - window, config[key] - 1),
+            ).fetchone()
+            if threshold:
+                ready_at = max(ready_at, threshold[0] + window)
+        return ready_at
+
+    def _reserve(self, source_id, config, earliest, *, url, manual_exception_id=None):
+        host = urlsplit(url).hostname
+        host_limit = config["host_limits"].get(host)
         deadline = time() + config["max_wait_s"]
         while True:
             with self._state() as db:
                 db.execute("INSERT OR IGNORE INTO sources(id) VALUES (?)", (source_id,))
-                suspended, ready_at, last_at = db.execute(
-                    "SELECT suspended, ready_at, last_at FROM sources WHERE id = ?", (source_id,)
+                suspended, ready_at = db.execute(
+                    "SELECT suspended, ready_at FROM sources WHERE id = ?", (source_id,)
                 ).fetchone()
                 if suspended:
                     raise SourceSuspended(f"{source_id}: {suspended}")
@@ -265,18 +319,17 @@ class Fetcher:
                         raise FetchError("Exceção manual inválida, usada ou destinada a outra URL")
 
                 now = time()
-                ready_at = max(ready_at, earliest, last_at + config["min_interval_s"])
+                ready_at = max(ready_at, earliest)
                 db.execute("DELETE FROM requests WHERE source_id = ? AND started <= ?", (source_id, now - 86400))
-                for key, window in (("rpm", 60), ("rph", 3600), ("rpd", 86400)):
-                    if key == "rpd" and exception:
-                        continue
-                    threshold = db.execute(
-                        """SELECT started FROM requests WHERE source_id = ? AND started > ?
-                           ORDER BY started DESC LIMIT 1 OFFSET ?""",
-                        (source_id, now - window, config[key] - 1),
-                    ).fetchone()
-                    if threshold:
-                        ready_at = max(ready_at, threshold[0] + window)
+                ready_at = max(ready_at, self._rate_ready_at(
+                    db, [source_id], config, now, skip_daily=bool(exception),
+                ))
+                cooldown = db.execute("SELECT ready_at FROM host_cooldowns WHERE host = ?", (host,)).fetchone()
+                if cooldown:
+                    ready_at = max(ready_at, cooldown[0])
+                if host_limit:
+                    cap, members = host_limit
+                    ready_at = max(ready_at, self._rate_ready_at(db, members, cap, now))
                 if ready_at <= now:
                     db.execute("INSERT INTO requests VALUES (?, ?)", (source_id, now))
                     if exception:
@@ -291,7 +344,7 @@ class Fetcher:
                 raise FetchDeferred(source_id, ready_at)
             sleep(min(ready_at - now, 60))
 
-    def _record_status(self, source_id, status, retry_after):
+    def _record_status(self, source_id, host, status, retry_after):
         with self._state() as db:
             blocked, reason = db.execute(
                 "SELECT blocked, suspended FROM sources WHERE id = ?", (source_id,)
@@ -299,11 +352,18 @@ class Fetcher:
             blocked = blocked + 1 if status in _BLOCKED else 0
             if blocked >= 2 and not reason:
                 reason = f"Bloqueio HTTP repetido (último status {status})"
+            release = min(time() + retry_after, _LATEST_RELEASE)
             retry_at, = db.execute(
                 """UPDATE sources SET blocked = ?, suspended = ?, ready_at = max(ready_at, ?)
                    WHERE id = ? RETURNING ready_at""",
-                (blocked, reason, min(time() + retry_after, _LATEST_RELEASE), source_id),
+                (blocked, reason, release, source_id),
             ).fetchone()
+            if status in (429, 503) and retry_after > 0:
+                db.execute(
+                    """INSERT INTO host_cooldowns VALUES (?, ?)
+                       ON CONFLICT(host) DO UPDATE SET ready_at = max(ready_at, excluded.ready_at)""",
+                    (host, release),
+                )
         return reason, retry_at
 
     def _body_blocks(self, source_id, reply, *, inspect_prefix=False):
@@ -349,7 +409,7 @@ class Fetcher:
             raise FetchError(f"Falha ao guardar evidência de {source_id}") from error
         return digest
 
-    def _attempts(self, source_id, config, method, *, url=None, manual_exception_id=None):
+    def _attempts(self, source_id, config, method, *, url, manual_exception_id=None):
         retries = config["max_retries"] if method in ("GET", "HEAD", "OPTIONS") else 0
         earliest = 0
         for attempt in range(retries + 1):
@@ -373,7 +433,9 @@ class Fetcher:
                     status = reply.code
                     headers = reply.headers
                     retry_after = _retry_after(headers.get("Retry-After")) if status >= 300 else 0
-                    reason, retry_at = self._record_status(source_id, status, retry_after)
+                    reason, retry_at = self._record_status(
+                        source_id, urlsplit(request.full_url).hostname, status, retry_after,
+                    )
                     if 300 <= status < 400:
                         for location in headers.get_all("Location", []):
                             _check_host(urljoin(request.full_url, location), config)
@@ -414,7 +476,7 @@ class Fetcher:
         _check_host(url, config)
         method = method.upper()
         request = Request(url, method=method, headers={"User-Agent": config["user_agent"]})
-        attempts = self._attempts(source_id, config, method)
+        attempts = self._attempts(source_id, config, method, url=url)
         with self._response(source_id, config, request, attempts) as (reply, body, _, at, _, digest):
             return Response(reply.code, reply.headers, body, digest, at)
 
