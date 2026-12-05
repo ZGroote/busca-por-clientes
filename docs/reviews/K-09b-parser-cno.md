@@ -10,3 +10,7 @@ Gerente Claude, 2026-12-04. **Devolvida: defeito grave.** Conferido contra o [la
 
 ## A conferir no arquivo real
 Se o NI vier numérico sem zeros à esquerda, CNPJs iniciados em 0 serão descartados em silêncio abaixo do limiar de 20%: registrar a contagem por comprimento (sem valores).
+
+## v2: aceita
+Reconferido com dados inventados: papéis corretos; `Nome` e `Número do logradouro` preenchidos; `CNO_TOTAIS` do layout aceito; DV errado recusado. Os 18 testes de CNO e CRM passaram na minha execução. A proposta `[sources.cno]` (enabled=false) usa o teto por host e o ZIP medido.
+Ressalvas para a habilitação: nomes reais dos cabeçalhos, codificação, separador e zeros à esquerda do NI seguem **não verificados** (conferir no primeiro arquivo antes de gravar qualquer coisa); com arquivos auxiliares, os CNOs de pessoa jurídica ficam todos em memória: medir. Os valores propostos de `rph`/`rpd` precisam de OK do Maestro. Aguarda commit.

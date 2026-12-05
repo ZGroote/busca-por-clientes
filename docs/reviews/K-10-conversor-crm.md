@@ -9,3 +9,6 @@ Gerente Claude, 2026-12-04. **Devolvida: defeito grave.**
 ## Aceito
 Trava de privacidade com campos vazios, supressão obrigatória, recusa de MEI e natureza desconhecida, nenhum contato americano, relatório de lacunas.
 Menor: o ramo que montaria contato é inalcançável (`mercado_us=True` fixo). Pode apagar.
+
+## v2: aceita
+Reconferido com registros inventados: SC com CNPJ não é exportada; US concluída sem dado comercial sai `unknown`; com `em_comercializacao`, `completed_active_sales`; sem evidência datada, o projeto é omitido. `config/crm.toml` mantém os campos de privacidade vazios. Aguarda commit.
