@@ -13,3 +13,11 @@ O [layout em gov.br/receitafederal/dados](https://www.gov.br/receitafederal/dado
 ## Resultado
 URL do arquivo, tamanho, datas, cabeçalhos e frequência: **não localizados**. O limite do executor é **por fonte** (`ics/fetch.py`): um `sources.cno` no mesmo host **somaria** orçamento ao `receita_cnpj`; a habilitação precisa de teto conjunto por host.
 **Falta para habilitar:** a URL (abrir o conjunto em dados.gov.br num navegador, ato do operador ou meu com OK) e o teto por host.
+
+## Complemento: arquivo oficial localizado (2026-12-04, OK do Maestro)
+- Página: [conjunto CNO no dados.gov.br](https://dados.gov.br/dados/conjuntos-dados/cadastro-nacional-de-obras-cno), aberta em portal sem login: licença **Creative Commons Attribution**; atualização declarada **diária**; o portal marca o conjunto como "Desatualizado".
+- Dados: `https://arquivos.receitafederal.gov.br/index.php/s/PC6732BXG9B98W3`. Dicionário: `https://arquivos.receitafederal.gov.br/index.php/s/XEa8aE7wJdMGzkE`.
+- Listagem `PROPFIND` de `public.php/dav/files/PC6732BXG9B98W3/` (207; contada em `receita_cnpj`, com o teto por host da K-14): **um ZIP de 342.141.635 bytes** (~326 MiB), modificado em **2026-12-04 04:34:27 GMT**, ETag `d102308b29d31140f4e07caf9b9afa0f`.
+- Requisições minhas ao host: duas listagens iguais (22:44:09 e 22:45:12; a primeira respondeu 207 e meu script falhou ao ler o corpo). Antes, uma abertura da página de compartilhamento no portal, que não respondeu. **Nenhum download.**
+- Tamanho descompactado, cabeçalhos reais das colunas, codificação e `Accept-Ranges`: **não verificados**.
+- "Streaming, nunca mais de 1 GB parado": o ZIP cabe em disco temporário e pode ser lido membro a membro sem extrair; apagar depois. Pelo layout, o CPF já vem em branco na publicação (**não verificado no arquivo**); endereço e nome de obra de pessoa física continuam no ZIP, então as linhas sem CNPJ são descartadas na leitura.
