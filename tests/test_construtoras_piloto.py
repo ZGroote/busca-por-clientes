@@ -4,9 +4,12 @@ import gzip
 import hashlib
 import json
 import socket
+import sqlite3
 from types import SimpleNamespace
 
 from ics import site_verifier
+from ics.construtoras import piloto
+from ics.fetch import FetchDeferred
 from ics.construtoras.canais import extrair_canais
 from ics.construtoras.piloto import amostrar, executar
 from ics.construtoras import supressao as modulo_supressao
@@ -104,8 +107,165 @@ def _fixture(tmp_path, monkeypatch, *, empresas=None, habilitado=True):
         return _Reply(200, {"content-type": "text/html"}, html.encode())
 
     opcoes = dict(config=config, estado=tmp_path / "fetch.sqlite3", supressao=supressao,
-                  transporte=transporte, storage=storage)
+                  transporte=transporte, storage=storage, agora=lambda: hora[0],
+                  esperar=lambda s: hora.__setitem__(0, hora[0] + s))
     return universo, candidatos, tmp_path / "saida", opcoes, acessos, sem_titularidade
+
+
+@pytest.mark.parametrize("rota, tipo", [("/robots.txt", "429"), ("/empreendimentos/cedro", "deferred")])
+def test_429_e_deferred_aguardam_e_publicam(tmp_path, monkeypatch, rota, tipo):
+    universo, candidatos, pasta, opcoes, _, _ = _fixture(tmp_path, monkeypatch)
+    transporte, esperar = opcoes["transporte"], opcoes["esperar"]
+    tentativas, esperas = [], []
+
+    def resposta(url, *args):
+        if url.endswith(rota):
+            tentativas.append(opcoes["agora"]())
+            if len(tentativas) == 1:
+                if tipo == "deferred":
+                    raise FetchDeferred("site_inventario", tentativas[0] + 45)
+                return _Reply(429, {"Retry-After": "45"}, b"")
+        return transporte(url, *args)
+
+    def espera(segundos):
+        esperas.append(segundos)
+        esperar(segundos)
+
+    opcoes.update(transporte=resposta, esperar=espera)
+    assert executar(universo, candidatos, pasta, **opcoes) == (1, 0)
+    assert esperas == [45]
+    assert tentativas[1] - tentativas[0] >= 45
+    assert _resultados(pasta)[0]["empreendimentos"]
+
+
+@pytest.mark.parametrize("esgota", [False, True])
+def test_retomada_preserva_titularidade_e_projetos_com_cotas_reais(tmp_path, monkeypatch, esgota):
+    universo, candidatos, pasta, opcoes, _, _ = _fixture(tmp_path, monkeypatch)
+    opcoes["config"].write_text(
+        "[sources.site_estabelecimento]\nenabled=true\nmax_pages=5\n"
+        "[sources.site_inventario]\nenabled=true\nmax_pages=12\n", encoding="utf-8"
+    )
+    original = opcoes["transporte"]
+    paginas_verificacao = ["/sobre", "/termos", "/privacidade"]
+    projetos = [f"/empreendimentos/projeto-{i}" for i in range(7 if esgota else 2)]
+    acessos, limite = [], []
+
+    def transporte(url, *args):
+        caminho = "/" + url.split("/", 3)[-1]
+        acessos.append(caminho)
+        if caminho == "/":
+            resposta = original(url, *args)
+            corpo = resposta.body.split(b'<a href="/empreendimentos/cedro">')[0]
+            links = "".join(f'<a href="{link}">Veja</a>' for link in paginas_verificacao + projetos)
+            return _Reply(200, resposta.headers, corpo + links.encode())
+        if caminho == projetos[-1] and not limite:
+            limite.append(caminho)
+            return _Reply(429, {"Retry-After": "45"}, b"")
+        if caminho in projetos:
+            return _Reply(200, {}, f"<h1>{caminho}</h1><p>Obras em execução</p>".encode())
+        return original(url, *args)
+
+    esperar = opcoes["esperar"]
+
+    def interromper(segundos):
+        raise KeyboardInterrupt
+
+    opcoes.update(transporte=transporte, esperar=interromper)
+    with pytest.raises(KeyboardInterrupt):
+        executar(universo, candidatos, pasta, **opcoes)
+    obtidos = {item["url"] for item in _resultados(pasta)[0]["empreendimentos"]}
+    assert len(obtidos) == len(projetos) - 1
+    opcoes["esperar"] = esperar
+    assert executar(universo, candidatos, pasta, **opcoes) == (1, 0)
+    resultado, = _resultados(pasta)
+    assert resultado["site"]["titularidade"] == "confirmado"
+    assert obtidos <= {item["url"] for item in resultado["empreendimentos"]}
+    assert resultado["canais"]
+    assert all(acessos.count(url) == 1 for url in paginas_verificacao)
+    if esgota:
+        assert any(p["motivo"] == "orcamento" for p in resultado["pendencias"])
+        assert resultado["site"]["cobertura"] == "limitada"
+    else:
+        assert len(resultado["empreendimentos"]) == len(projetos)
+        assert resultado["site"]["cobertura"] == "ampliada"
+    with sqlite3.connect(opcoes["estado"]) as db:
+        assert db.execute("SELECT count(*) FROM site_page_history").fetchone() == (5,)
+        paginas, = db.execute("SELECT count(*) FROM site_inventory_page_history").fetchone()
+        assert paginas <= 12
+
+
+def test_checkpoint_interrompido_e_retomada_so_temporaria(tmp_path, monkeypatch):
+    empresas = [(CNPJ, "2062", "São Carlos", "01"), (OUTRO, "2062", "São Paulo", "03"),
+                ("99999999000199", "2062", "Ribeirão Preto", "03")]
+    universo, candidatos, pasta, opcoes, _, _ = _fixture(tmp_path, monkeypatch, empresas=empresas)
+    vistos = []
+
+    def coleta(cnpj, cadastro, grupo, *, agora, **kwargs):
+        vistos.append(cnpj)
+        resultado = piloto._resultado({"cnpj": cnpj}, grupo["cidade"])
+        if cnpj == OUTRO:
+            resultado["site"]["motivo"] = "http_bloqueado"
+            resultado["pendencias"].append({"motivo": "http_bloqueado"})
+        if cnpj.startswith("999") and vistos.count(cnpj) == 1:
+            return piloto._pendencia_temporaria(resultado, agora() + 60)
+        return resultado
+
+    monkeypatch.setattr(piloto, "_coletar", coleta)
+    esperar = opcoes["esperar"]
+
+    def interromper(segundos):
+        assert segundos == 60
+        raise KeyboardInterrupt
+
+    opcoes["esperar"] = interromper
+    with pytest.raises(KeyboardInterrupt):
+        executar(universo, candidatos, pasta, **opcoes)
+    assert len(_resultados(pasta)) == 3
+    assert _resultados(pasta)[-1]["site"]["motivo"] == "pendencia_temporaria"
+    opcoes["esperar"] = esperar
+    assert executar(universo, candidatos, pasta, **opcoes) == (3, 0)
+    assert vistos == [CNPJ, OUTRO, "99999999000199", "99999999000199"]
+
+
+def test_limite_de_tentativas_e_espera_longa(tmp_path, monkeypatch):
+    empresas = [(CNPJ, "2062", "São Carlos", "01"), (OUTRO, "2062", "São Paulo", "03")]
+    universo, candidatos, pasta, opcoes, _, _ = _fixture(tmp_path, monkeypatch, empresas=empresas)
+    vistos = []
+
+    def coleta(cnpj, cadastro, grupo, *, agora, **kwargs):
+        vistos.append(cnpj)
+        atraso = 60 if cnpj == CNPJ else 3600
+        return piloto._pendencia_temporaria(piloto._resultado({"cnpj": cnpj}, grupo["cidade"]), agora() + atraso)
+
+    monkeypatch.setattr(piloto, "_coletar", coleta)
+    assert executar(universo, candidatos, pasta, **opcoes) == (2, 0)
+    assert vistos == [CNPJ] * piloto.MAX_TENTATIVAS_EMPRESA + [OUTRO]
+    assert (pasta / "cobertura.md").read_text(encoding="utf-8").count("temporárias: 1") == 2
+
+
+@pytest.mark.parametrize("status,motivo", [(429, "orcamento"), (403, "http_bloqueado")])
+def test_repeticao_respeita_orcamento_e_403_nao_repete(tmp_path, monkeypatch, status, motivo):
+    universo, candidatos, pasta, opcoes, _, _ = _fixture(tmp_path, monkeypatch)
+    opcoes["config"].write_text("[sources.site_estabelecimento]\nenabled=true\nmax_pages=1\n", encoding="utf-8")
+    transporte = opcoes["transporte"]
+    vistos = []
+
+    def resposta(url, *args):
+        vistos.append(url)
+        if not url.endswith("/robots.txt"):
+            return _Reply(status, {}, b"")
+        return transporte(url, *args)
+
+    opcoes["transporte"] = resposta
+    inicio = opcoes["agora"]()
+    assert executar(universo, candidatos, pasta, **opcoes) == (1, 0)
+    assert _resultados(pasta)[0]["site"]["motivo"] == motivo
+    assert sum(not url.endswith("/robots.txt") for url in vistos) == 1
+    if status == 429:
+        assert opcoes["agora"]() - inicio >= piloto.ESPERA_PADRAO_S
+    anterior = vistos.copy()
+    assert executar(universo, candidatos, pasta, **opcoes) == (1, 0)
+    assert vistos == anterior
 
 
 def _resultados(pasta):
@@ -188,7 +348,7 @@ def test_supressao_e_retomada(tmp_path, monkeypatch):
     assert not _resultados(pasta / "sem-segredo")[0]["canais"]
 
 
-def test_falha_de_armazenamento_nao_publica_e_e_retentada(tmp_path, monkeypatch):
+def test_falha_de_armazenamento_nao_publica_e_permanece_contada(tmp_path, monkeypatch):
     empresas = [(CNPJ, "2062", "São Carlos", "01"), (OUTRO, "2062", "São Paulo", "03")]
     universo, candidatos, pasta, opcoes, acessos, _ = _fixture(tmp_path, monkeypatch, empresas=empresas)
     opcoes["storage"].falha_para = f"#{CNPJ}".encode()
@@ -197,8 +357,11 @@ def test_falha_de_armazenamento_nao_publica_e_e_retentada(tmp_path, monkeypatch)
     assert "FalhaArmazenamento" in (pasta / "revisao.csv").read_text(encoding="utf-8")
     opcoes["storage"].falha_para = None
     acessos.clear()
-    assert executar(universo, candidatos, pasta, **opcoes) == (2, 0)
-    assert all(OUTRO not in url for url in acessos)
+    assert executar(universo, candidatos, pasta, **opcoes) == (1, 1)
+    assert acessos == []
+    assert "falhas sem publicação em 1" in (pasta / "cobertura.md").read_text(encoding="utf-8")
+    assert executar(universo, candidatos, pasta, **opcoes, refazer_falhas=True) == (2, 0)
+    assert acessos and all(OUTRO not in url for url in acessos)
 
 
 def test_telefones_pessoais_no_rodape_cartao_e_rotulo():

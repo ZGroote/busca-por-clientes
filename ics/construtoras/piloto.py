@@ -9,17 +9,22 @@ import os
 import random
 import re
 import tempfile
+import math
+import sqlite3
+from time import time, sleep
 from collections import Counter, defaultdict
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, UTC
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from ics.construtoras.canais import extrair_canais
 from ics.construtoras.inventario import inventariar
 from ics.construtoras.supressao import Supressao
+from ics.fetch import FetchDeferred
 from ics.importers.cnpj import PERSONAL_IN_NAME, REMOVED, natural_person
 from ics.site_verifier import (
-    ROOT, SOURCE, SiteBlocked, SiteVerificationError, SiteVerifier, _configured,
+    ROOT, SOURCE, SiteBlocked, SiteTemporarilyUnavailable, SiteVerificationError, SiteVerifier, _configured,
     _configured_storage, _request_pinned, expire_site_html, registrable_domain, store_site_html,
 )
 
@@ -28,6 +33,79 @@ CIDADES = ("São Carlos", "Ribeirão Preto", "São Paulo")
 CONFIG = ROOT / "config/sources.toml"
 ESTADO = Path(r"C:\ics\state\fetch.sqlite3")
 _SITES_VALIDOS = {"confirmado", "provavel"}
+_TEMPORARIA = "pendencia_temporaria"
+ESPERA_PADRAO_S = 60
+MAX_ESPERA_EMPRESA_S = 300
+MAX_TENTATIVAS_EMPRESA = 3
+
+
+def _horario(valor, agora):
+    try:
+        if isinstance(valor, datetime):
+            valor = valor.replace(tzinfo=valor.tzinfo or UTC).timestamp()
+        if valor is not None and math.isfinite(valor):
+            return float(valor)
+    except (ValueError, TypeError, OverflowError, OSError):
+        pass
+    return agora + ESPERA_PADRAO_S
+
+
+def _retry_after(headers, agora):
+    valor = next((v.strip() for k, v in headers.items() if k.lower() == "retry-after"), "")
+    if valor.isascii() and valor.isdecimal():
+        return _horario(agora + float(valor), agora)
+    try:
+        return _horario(parsedate_to_datetime(valor), agora)
+    except (ValueError, TypeError, OverflowError):
+        return _horario(None, agora)
+
+
+def _pendencia_temporaria(resultado, horario, fonte=None):
+    resultado["site"]["motivo"] = _TEMPORARIA
+    resultado["site"]["cobertura"] = "limitada"
+    pendencia = {"motivo": _TEMPORARIA, "retomar_em": horario}
+    if fonte:
+        pendencia["fonte"] = fonte
+    resultado["pendencias"].append(pendencia)
+    return resultado
+
+
+def _motivo_site(erro):
+    if isinstance(erro, SiteBlocked) and str(erro).startswith("Limite de "):
+        return "orcamento"
+    return getattr(erro, "reason_code", None) or type(erro).__name__
+
+
+def _estado_site(estado, query, parametros):
+    try:
+        uri = Path(estado).resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as db:
+            return db.execute(query, parametros).fetchone()
+    except sqlite3.Error:
+        return None
+
+
+def _adiamento_dominio(estado, dominio, agora):
+    linha = _estado_site(estado, "SELECT retry_after FROM site_domain_state WHERE domain=?", (dominio,))
+    return linha[0] if linha and linha[0] > agora else None
+
+
+def _converter_adiamento_sem_horario(estado, dominio, horario):
+    # Uma versão anterior registrava 429 sem Retry-After com a sentinela -1.
+    linha = _estado_site(estado, "SELECT retry_after FROM site_domain_state WHERE domain=?", (dominio,))
+    if linha != (-1,):
+        return
+    with closing(sqlite3.connect(estado)) as db, db:
+        db.execute("UPDATE site_domain_state SET retry_after=? WHERE domain=? AND retry_after=-1",
+                   (horario, dominio))
+
+
+def _orcamento_inventario(estado, dominio, config, agora):
+    limites = _configured(config, "site_inventario")
+    corte = agora - limites["janela_orcamento_dias"] * 86400
+    linha = _estado_site(estado, "SELECT count(*) FROM site_inventory_page_history WHERE domain=? AND visited_at>?",
+                         (dominio, corte))
+    return linha and linha[0] >= limites["max_pages"]
 
 
 class FalhaArmazenamento(RuntimeError):
@@ -159,7 +237,8 @@ def _revisar_supressao(resultado, supressao):
     return resultado
 
 
-def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, storage, fontes):
+def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, storage, fontes, agora,
+             checkpoint, gravar_etapa):
     empresa, natureza_conhecida = _empresa(cnpj, cadastro)
     resultado = _resultado(empresa, grupo["cidade"])
     site = resultado["site"]
@@ -175,20 +254,52 @@ def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, st
         return resultado
 
     dominio_ativo = None
+    adiado_ate = None
 
     def protegido(url, ip, timeout, agente):
+        nonlocal adiado_ate
         dominio = _dominio(url)
         if supressao.suprimido(**chaves, dominio=dominio) == "tudo":
             raise SiteBlocked("Domínio suprimido", reason_code="suprimido_tudo")
         if dominio != dominio_ativo:
             raise SiteBlocked("Redirecionamento para outro domínio registrável",
                               reason_code="redirecionamento_outro_dominio")
-        return transporte(url, ip, timeout, agente)
+        try:
+            resposta = transporte(url, ip, timeout, agente)
+        except FetchDeferred as erro:
+            adiado_ate = _horario(erro.ready_at, agora())
+        except SiteTemporarilyUnavailable as erro:
+            adiado_ate = _horario(erro.retry_at, agora())
+        else:
+            if resposta.status != 429 and (
+                resposta.status in {401, 403} or resposta.status < 300
+                or not any(k.lower() == "retry-after" for k in resposta.headers)
+            ):
+                return resposta
+            adiado_ate = _retry_after(resposta.headers, agora())
+        # Usa o mesmo adiamento persistente que bloqueia outras empresas do domínio.
+        verifier._defer_domain(dominio, adiado_ate)
+        raise SiteTemporarilyUnavailable("Resposta temporariamente adiada", retry_at=adiado_ate)
 
     verifier = SiteVerifier(config_path=config, state_path=estado, transport=protegido)
     escolhido = None
     site["motivo"] = "sem_candidato"
-    for url in sorted(grupo["urls"]):
+
+    def preparar_storage():
+        if verifier.storage is None:
+            try:
+                verifier.storage = _Armazenamento(storage() if callable(storage) else storage)
+                expire_site_html(estado, verifier.storage)
+            except Exception as erro:
+                raise FalhaArmazenamento("Falha ao preparar retenção") from erro
+
+    titularidade_salva = checkpoint.get("titularidade")
+    if titularidade_salva and titularidade_salva["candidato_original"] in grupo["urls"]:
+        candidato = titularidade_salva["site"]
+        if supressao.suprimido(**chaves, dominio=_dominio(candidato["url"])) != "tudo":
+            escolhido = candidato, titularidade_salva
+
+    for url in sorted(grupo["urls"]) if escolhido is None else ():
         try:
             dominio = _dominio(url)
         except ValueError:
@@ -199,12 +310,7 @@ def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, st
             pendencias.append({"motivo": "suprimido_tudo"})
             site["motivo"] = "suprimido_tudo"
             continue
-        if verifier.storage is None:
-            try:
-                verifier.storage = _Armazenamento(storage() if callable(storage) else storage)
-                expire_site_html(estado, verifier.storage)
-            except Exception as erro:
-                raise FalhaArmazenamento("Falha ao preparar retenção") from erro
+        preparar_storage()
         declarado = cadastro.get("dominio_email")
         try:
             declarado = declarado not in {None, "", "compartilhado"} and registrable_domain(declarado) == dominio
@@ -218,8 +324,14 @@ def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, st
                 establishment_city=cadastro.get("municipio_nome") or "",
                 establishment_uf=cadastro.get("uf") or "", declared_domain=declarado,
             )
+        except (FetchDeferred, SiteTemporarilyUnavailable) as erro:
+            prazo = erro.ready_at if isinstance(erro, FetchDeferred) else erro.retry_at
+            horario = _horario(prazo, agora())
+            if prazo is None:
+                _converter_adiamento_sem_horario(estado, dominio, horario)
+            return _pendencia_temporaria(resultado, horario, SOURCE)
         except (SiteVerificationError, ValueError) as erro:
-            motivo = getattr(erro, "reason_code", None) or type(erro).__name__
+            motivo = _motivo_site(erro)
             pendencias.append({"fonte": SOURCE, "motivo": motivo})
             site["motivo"] = motivo
             continue
@@ -238,7 +350,13 @@ def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, st
             ),
         }
         if titularidade["estado"] in _SITES_VALIDOS:
-            escolhido = candidato, verificado
+            meta = json.loads(verificado["evidence"])
+            escolhido = candidato, {
+                "site": candidato, "candidato_original": url,
+                "evidencia": verificado["evidence_sha256"],
+                "paginas": list(zip(meta["paginas_prioritarias_lidas"]["urls_lidas"],
+                                    meta["html_sha256"], strict=True)),
+            }
             if titularidade["estado"] == "confirmado":
                 break
         elif escolhido is None:
@@ -248,42 +366,77 @@ def _coletar(cnpj, cadastro, grupo, *, config, estado, supressao, transporte, st
         if site["motivo"] and not any(p["motivo"] == site["motivo"] for p in pendencias):
             pendencias.append({"motivo": site["motivo"]})
         return resultado
-    candidato, verificado = escolhido
+    candidato, titularidade_salva = escolhido
     site.update(candidato)
+    site["evidencia_titularidade"] = titularidade_salva["evidencia"]
+    if checkpoint.get("titularidade") != titularidade_salva:
+        checkpoint = {"titularidade": titularidade_salva}
+        gravar_etapa(checkpoint)
     dominio = _dominio(site["url"])
     dominio_ativo = dominio
     inventario_paginas = []
     data = datetime.now(UTC)
+    anterior = checkpoint.get("inventario", {})
+    projetos = {item["url"]: item for item in anterior.get("empreendimentos", [])}
+    html_anterior = anterior.get("html", {})
+    arquivos = {(p["url"], p["sha256"]): p for p in html_anterior.get("paginas", [])}
+    if html_anterior:
+        site["html_inventario"] = html_anterior
     if fontes["site_inventario"]:
+        preparar_storage()
         try:
             expire_site_html(estado, verifier.storage)
         except Exception as erro:
             raise FalhaArmazenamento("Falha na expiração de evidência") from erro
-        inventario = inventariar(
-            site["url"], config_path=config, state_path=estado, transport=protegido,
-            ao_ler=lambda url, corpo: inventario_paginas.append((url, corpo)),
-        )
+        try:
+            inventario = inventariar(
+                site["url"], config_path=config, state_path=estado, transport=protegido,
+                ao_ler=lambda url, corpo: inventario_paginas.append((url, corpo)),
+            )
+        except (FetchDeferred, SiteTemporarilyUnavailable) as erro:
+            adiado_ate = _horario(erro.ready_at if isinstance(erro, FetchDeferred) else erro.retry_at, agora())
+            inventario = {"cobertura": "limitada", "empreendimentos": [], "pendencias": []}
         if inventario_paginas:
             try:
                 grupo_html, refs = store_site_html(
                     estado, verifier.storage, [corpo for _, corpo in inventario_paginas], collected_at=data
                 )
-                site["html_inventario"] = {"grupo": grupo_html, "paginas": [
-                    {"sha256": sha256(corpo).hexdigest(), "ref": ref}
-                    for (_, corpo), ref in zip(inventario_paginas, refs, strict=True)
-                ]}
+                for (url, corpo), ref in zip(inventario_paginas, refs, strict=True):
+                    digest = sha256(corpo).hexdigest()
+                    arquivos[url, digest] = {"url": url, "sha256": digest, "ref": ref, "grupo": grupo_html}
+                site["html_inventario"] = {"grupo": grupo_html, "paginas": list(arquivos.values())}
             except Exception as erro:
                 raise FalhaArmazenamento("Falha ao guardar HTML do inventário") from erro
         site["cobertura"] = inventario["cobertura"]
-        resultado["empreendimentos"] = inventario["empreendimentos"]
+        projetos.update((item["url"], item) for item in inventario["empreendimentos"])
+        resultado["empreendimentos"] = list(projetos.values())
+        if projetos or arquivos:
+            gravar_etapa({**checkpoint, "inventario": {
+                "empreendimentos": resultado["empreendimentos"], "html": site.get("html_inventario", {}),
+            }})
         pendencias.extend(inventario["pendencias"])
+        temporarias = {"SiteTemporarilyUnavailable", "FetchDeferred", _TEMPORARIA}
+        avisos = [p for p in inventario["pendencias"] if p["motivo"] in temporarias]
+        if adiado_ate is not None or avisos:
+            instante = agora()
+            horarios = [p.get("retomar_em", p.get("retry_at")) for p in avisos]
+            horarios.extend([adiado_ate, _adiamento_dominio(estado, dominio, instante)])
+            horario = max((_horario(h, instante) for h in horarios if h is not None),
+                          default=instante + ESPERA_PADRAO_S)
+            if all(h is None for h in horarios):
+                _converter_adiamento_sem_horario(estado, dominio, horario)
+            return _pendencia_temporaria(resultado, horario, "site_inventario")
+        if any(p["motivo"] == "SiteBlocked" for p in inventario["pendencias"]):
+            if _orcamento_inventario(estado, dominio, config, agora()):
+                pendencias.append({"fonte": "site_inventario", "motivo": "orcamento"})
     if (natureza_conhecida and not empresa["mei_ou_empresario_individual"]
             and supressao.suprimido(**chaves, dominio=dominio) is None):
-        meta = json.loads(verificado["evidence"])
-        urls = meta["paginas_prioritarias_lidas"]["urls_lidas"]
-        paginas = [(url, gzip.decompress(verifier.storage.get(ref, local_only=True)))
-                   for url, ref in zip(urls, meta["html_sha256"], strict=True)]
-        resultado["canais"] = extrair_canais([*paginas, *inventario_paginas], dominio=dominio, data=data.isoformat())
+        preparar_storage()
+        referencias = dict(titularidade_salva["paginas"])
+        referencias.update((p["url"], p["ref"]) for p in arquivos.values())
+        paginas = [(url, gzip.decompress(verifier.storage.get(ref, local_only=False)))
+                   for url, ref in referencias.items()]
+        resultado["canais"] = extrair_canais(paginas, dominio=dominio, data=data.isoformat())
     return _revisar_supressao(resultado, supressao)
 
 
@@ -341,13 +494,15 @@ def _relatorios(pasta, resultados, falhas):
             grupo = [r for r in resultados if r["cidade_piloto"] == cidade]
             erros = sum(f["cidade_piloto"] == cidade for f in falhas)
             ampliada = sum(r["site"]["cobertura"] == "ampliada" for r in grupo)
+            temporarias = sum(any(p["motivo"] == _TEMPORARIA for p in r["pendencias"]) for r in grupo)
             etapas = Counter(
                 (dimensao, item["estado"])
                 for r in grupo for projeto in r["empreendimentos"]
                 for dimensao, item in projeto["etapas"].items()
             )
             arquivo.write(f"\n## {cidade}\n\n- {len(grupo) + erros} na amostra. Cobertura ampliada em {ampliada}, "
-                          f"limitada em {len(grupo) - ampliada}, falhas sem publicação em {erros}.\n")
+                          f"limitada em {len(grupo) - ampliada} (temporárias: {temporarias}), "
+                          f"falhas sem publicação em {erros}.\n")
             for dimensao in ("regulatoria", "construtiva", "comercial"):
                 contagens = [(etapa, n) for (d, etapa), n in sorted(etapas.items()) if d == dimensao]
                 if not contagens:
@@ -356,14 +511,51 @@ def _relatorios(pasta, resultados, falhas):
                     arquivo.write(f"- {dimensao}, {etapa}: {n} ({fontes}).\n")
 
 
+def _conta_cota(config):
+    titular, inventario = (_configured(config, fonte) for fonte in (SOURCE, "site_inventario"))
+    paginas = 20 * (titular["max_pages"] + inventario["max_pages"])
+    acessos_pagina = 20 * sum(
+        regra["max_pages"] * (1 + regra["max_redirects"]) for regra in (titular, inventario)
+    )
+    intervalo = max(titular["min_interval_s"], inventario["min_interval_s"])
+    total = acessos_pagina * 7  # Cada página e salto pode exigir robots com mais cinco saltos.
+    print(
+        f"Cota de referência para 20 sites: {paginas} páginas "
+        f"({titular['max_pages']} + {inventario['max_pages']} por domínio em "
+        f"{titular['janela_orcamento_dias']}/{inventario['janela_orcamento_dias']} dias), "
+        f"intervalo por domínio de {intervalo:g} s. Somente páginas: cerca de "
+        f"{paginas * intervalo / 60:.0f} min de intervalos. Com um robots por página sem saltos: "
+        f"{2 * paginas} requisições (~{2 * paginas * intervalo / 60:.0f} min). "
+        f"Com todos os saltos: até {total} requisições (~{total * intervalo / 60:.0f} min), "
+        "mais respostas, Retry-After e checagens de robots em tentativas sem página. "
+        "Robots e saltos contam no intervalo e ficam fora da cota de páginas. "
+        "As fontes site_* não configuram teto por hora ou dia nem agregam sites distintos por host.",
+        flush=True,
+    )
+
+
 def executar(universo, candidatos, pasta, *, config=CONFIG, estado=ESTADO, supressao=None,
-             transporte=_request_pinned, storage=_configured_storage):
+             transporte=_request_pinned, storage=_configured_storage, agora=time, esperar=sleep,
+             refazer_falhas=False):
+    _conta_cota(config)
     pasta = Path(pasta)
     empresas, grupos = _entradas(universo, candidatos)
     supressao = supressao if supressao is not None else Supressao()
     fontes = {fonte: _configured(config, fonte)["enabled"] for fonte in (SOURCE, "site_inventario")}
     saida = pasta / "resultados.jsonl"
     registro_falhas = pasta / "falhas.jsonl"
+    registro_etapas = pasta / "etapas.jsonl"
+    etapas = {}
+    if registro_etapas.exists():
+        for etapa in _jsonl(registro_etapas):
+            cnpj = etapa["cnpj"]
+            if cnpj not in grupos or etapa["cidade_piloto"] != grupos[cnpj]["cidade"]:
+                continue
+            titularidade = etapa["dados"]["titularidade"]
+            if (titularidade["candidato_original"] in grupos[cnpj]["urls"]
+                    and supressao.suprimido(cnpj=cnpj, dominio=_dominio(titularidade["site"]["url"])) != "tudo"):
+                etapas[cnpj] = etapa
+        _gravar_jsonl(registro_etapas, etapas.values())
     resultados = {}
     if saida.exists():
         for item in _jsonl(saida):
@@ -377,23 +569,54 @@ def executar(universo, candidatos, pasta, *, config=CONFIG, estado=ESTADO, supre
     _gravar_jsonl(saida, resultados.values())
     for cnpj, empresa in sorted(empresas.items()):
         anterior = resultados.get(cnpj)
+        if anterior is None and cnpj in falhas and not refazer_falhas:
+            continue
+        pendencias = anterior["pendencias"] if anterior else []
         if anterior and not any(
-            p["motivo"] == "fonte_desabilitada" and fontes.get(p.get("fonte"))
-            for p in anterior["pendencias"]
+            p["motivo"] in {_TEMPORARIA, "SiteTemporarilyUnavailable", "FetchDeferred"}
+            or (p["motivo"] == "fonte_desabilitada" and fontes.get(p.get("fonte")))
+            for p in pendencias
         ):
             falhas.pop(cnpj, None)
             continue
-        try:
-            resultado = _coletar(cnpj, empresa, grupos[cnpj], config=config, estado=estado, supressao=supressao,
-                                 transporte=transporte, storage=storage, fontes=fontes)
-        except Exception as erro:
-            resultados.pop(cnpj, None)
-            falhas[cnpj] = {"cnpj": cnpj, "cidade_piloto": grupos[cnpj]["cidade"], "motivo": type(erro).__name__}
-        else:
-            resultados[cnpj] = resultado
-            falhas.pop(cnpj, None)
-        _gravar_jsonl(saida, resultados.values())
-        _gravar_jsonl(registro_falhas, falhas.values())
+        # Migra o checkpoint antigo do verificador, que gravava o nome da exceção.
+        if anterior and not any(p["motivo"] == _TEMPORARIA for p in pendencias) and any(
+            p["motivo"] in {"SiteTemporarilyUnavailable", "FetchDeferred"} for p in pendencias
+        ):
+            _pendencia_temporaria(anterior, agora() + ESPERA_PADRAO_S)
+            _gravar_jsonl(saida, resultados.values())
+        limite_espera = agora() + MAX_ESPERA_EMPRESA_S
+
+        def gravar_etapa(dados):
+            etapas[cnpj] = {"cnpj": cnpj, "cidade_piloto": grupos[cnpj]["cidade"], "dados": dados}
+            _gravar_jsonl(registro_etapas, etapas.values())
+
+        for _ in range(MAX_TENTATIVAS_EMPRESA):
+            prazos = [p["retomar_em"] for p in pendencias if p["motivo"] == _TEMPORARIA]
+            if prazos:
+                prazo = max(prazos)
+                if prazo > limite_espera:
+                    break
+                while (restante := prazo - agora()) > 0:
+                    esperar(restante)
+            try:
+                resultado = _coletar(cnpj, empresa, grupos[cnpj], config=config, estado=estado,
+                                     supressao=supressao, transporte=transporte, storage=storage,
+                                     fontes=fontes, agora=agora, checkpoint=etapas.get(cnpj, {}).get("dados", {}),
+                                     gravar_etapa=gravar_etapa)
+            except Exception as erro:
+                resultados.pop(cnpj, None)
+                falhas[cnpj] = {"cnpj": cnpj, "cidade_piloto": grupos[cnpj]["cidade"],
+                                 "motivo": type(erro).__name__}
+                pendencias = []
+            else:
+                resultados[cnpj] = resultado
+                falhas.pop(cnpj, None)
+                pendencias = resultado["pendencias"]
+            _gravar_jsonl(saida, resultados.values())
+            _gravar_jsonl(registro_falhas, falhas.values())
+            if not any(p["motivo"] == _TEMPORARIA for p in pendencias):
+                break
     _gravar_jsonl(registro_falhas, falhas.values())
     _relatorios(pasta, resultados.values(), falhas.values())
     return len(resultados), len(falhas)
@@ -410,12 +633,14 @@ def main(argv=None):
         comando.add_argument("--saida", required=True, type=Path)
     amostra.add_argument("--semente", required=True, type=int)
     amostra.add_argument("--por-estrato", required=True, type=int)
+    executar_cmd.add_argument("--refazer-falhas", action="store_true",
+                              help="Tenta novamente as empresas com falha registrada, dentro da cota")
     args = parser.parse_args(argv)
     if args.comando == "amostra":
         linhas = amostrar(args.universo, args.candidatos, por_estrato=args.por_estrato, semente=args.semente)
         _gravar_csv(args.saida, ("cnpj", "url", "cidade_piloto"), linhas)
     else:
-        executar(args.universo, args.candidatos, args.saida)
+        executar(args.universo, args.candidatos, args.saida, refazer_falhas=args.refazer_falhas)
 
 
 if __name__ == "__main__":
